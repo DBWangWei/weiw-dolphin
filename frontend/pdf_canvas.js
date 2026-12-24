@@ -44,7 +44,8 @@ function createPdfCanvas(root, doc, token, original, settings) {
   const prev = button('prev', '上一页', 'prev', () => go(current - 1));
   const input = add(tools, 'input', 'pdf-page-number');
   input.inputMode = 'numeric';
-  input.value = '1';
+  input.disabled = true;
+  input.placeholder = '–';
   input.setAttribute('aria-label', '跳转至页码');
   const count = add(tools, 'span', 'pdf-count', '/ …');
   const next = button('next', '下一页', 'next', () => go(current + 1));
@@ -53,6 +54,7 @@ function createPdfCanvas(root, doc, token, original, settings) {
   const scaleLabel = add(tools, 'span', 'pdf-scale', '…');
   button('zoom-in', '放大', 'plus', () => zoom(1));
   add(button('fit', '适合宽度', 'fit', () => zoom(0)), 'span', '', '适合宽度');
+  for (const button of tools.querySelectorAll('button')) button.disabled = true;
   const scroll = add(host, 'div', 'pdf-scroll');
   scroll.tabIndex = 0;
   scroll.setAttribute('aria-label', doc.name + (original ? ' · 原件对照' : ' · PDF 阅读'));
@@ -244,6 +246,8 @@ function createPdfCanvas(root, doc, token, original, settings) {
       pages.push({ el, number, view:firstView });
     }
     layout();
+    input.disabled = false;
+    for (const button of tools.querySelectorAll('button')) button.disabled = false;
     indicator(1);
     observer = new IntersectionObserver(entries => {
       if (signal.aborted) return;

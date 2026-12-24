@@ -105,6 +105,34 @@ class PdfBrowserTests(WorkspaceBrowserCase):
             self.on_page(1, "REVISED")
         self.assertEqual(self.pdf.read_bytes(), self.original)
 
+    def test_first_jump_waits_for_pdf_and_keeps_only_nearby_pages(self):
+        import pymupdf
+
+        p = self.page
+        other = self.pdf.with_name("多页文档.pdf")
+        with pymupdf.open() as doc:
+            for n in range(1, 41):
+                doc.new_page().insert_text((30, 72), f"Label {n} ABC")
+            doc.save(other)
+        requests = []
+        p.route("**/pdf/**/current", lambda route: requests.append(route))
+        with patch("workspace.choose_files", return_value=[other]):
+            p.click("#openFile")
+            expect(p.locator(".pdf-page-number")).to_be_disabled()
+        p.wait_for_function("document.querySelector('.pdf-status') !== null")
+        self.assertEqual(len(requests), 1)
+        requests[0].continue_()
+        p.fill(".pdf-page-number", "33")
+        p.press(".pdf-page-number", "Enter")
+        layer = self.on_page(33, "Label 33")
+        self.select("ABC", layer)
+        p.fill("#query", "这一处是哪一页？")
+        p.click("#submitChat")
+        expect(p.locator(".reply")).to_have_count(1)
+        payload = json.loads(self.model.call_args.args[0].splitlines()[-1])
+        self.assertTrue(payload["before"].rstrip().endswith("Label 33"))
+        self.assertLess(p.locator(".pdf-page canvas").count(), 8)
+
     def test_landscape_example_page_selection_and_return_from_source(self):
         from document import ROOT
 
