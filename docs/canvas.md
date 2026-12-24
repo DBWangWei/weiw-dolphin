@@ -1,6 +1,6 @@
 # Canvas 与 Agent 的接口 · v1
 
-[返回首页](../README.md) · [类型定义](../frontend/canvas.d.ts) · [文本视图](../frontend/text_canvas.js) · [PDF 视图](../frontend/pdf_canvas.js) · [讲稿视图](../frontend/slide_canvas.js) · [共享对话](../workspace.py) · [保存与恢复](../file_store.py)
+[返回首页](../README.md) · [动作设计与路线图](../DESIGN.md) · [类型定义](../frontend/canvas.d.ts) · [文本视图](../frontend/text_canvas.js) · [PDF 视图](../frontend/pdf_canvas.js) · [讲稿视图](../frontend/slide_canvas.js) · [共享对话](../workspace.py) · [保存与恢复](../file_store.py)
 
 设想你在 Markdown 预览里选中链接文字 **ABC**，提问后切到另一个文件。回答里有一句 **DEF GHI**，你想用其中的 **GHI** 修改初始选区。正确结果是第一个文件里的 `[ABC](report.pdf)` 变成 `[GHI](report.pdf)`。链接地址、其他同名文字和第二个文件都应保持原样。
 
@@ -53,6 +53,12 @@ python3 reader.py --workspace examples/workspace/brief.md examples/workspace/evi
 | 冻结请求、按文件分配任务、接收和确认结果 | [Workspace.submit / worker / propose / write](../workspace.py) |
 | 验证引用、组装上下文、校验提案、重定位范围 | [capture / prepare / plan / current_span](../workspace_model.py) |
 | 解码、备份、写回、恢复 | [StoredFile](../file_store.py) 和 [PDF 适配器](../pdf_reflow.py) |
+
+## 批注、演示和正文操作
+
+多文件工作台通过 [CanvasActions](../frontend/canvas_actions.js) 接入本地工具栏和右侧「动作」建议。阅读视图用 [Canvas 标记层](../frontend/canvas_marks.js) 绘制批注、遮盖和定位提示。源码可添加批注，预览中只画出能精确映射的标记。文件旁的 `原文件名.weiw.json` 在首次保存批注时创建，打开原文件时自动读取。遮盖是临时演示状态，可见区域投影略过遮盖文字，明确选择的原文、附近文字、全文和源码仍可包含它。
+
+[DESIGN.md](../DESIGN.md) 包含可运行示例、批注格式、重新定位规则、写入边界和后续设想。
 
 ## 可运行的 Canvas 接口
 
@@ -129,10 +135,11 @@ const selection = {
 
 ## 谁能决定写入范围
 
-**Agent 对 Canvas 只有一种内容修改操作，即提交一段替换文本。** `selection`、`nearby` 和 `document` 决定替换的范围。模型也可返回空的 `edits` 数组，只解释原因。一次最多一项替换。[服务端](../workspace_model.py)检查目标，再按[确认策略](../workspace.py)决定是否等待用户核对。
+**点「修订」时，模型可以提交一段替换文本。** `selection`、`nearby` 和 `document` 决定替换的范围。模型也可返回空的 `edits` 数组，只解释原因。一次最多一项替换。[服务端](../workspace_model.py)检查目标，再按[确认策略](../workspace.py)决定是否等待用户核对。
 
-- 改写 ABC 为 DEF，返回 `DEF`。删除选区，返回空字符串。在 ABC 后补一句，返回包含原文和新增句子的完整替换稿。没有独立的光标插入、跨文件移动、任意坐标写入或多处批量编辑操作。
-- `send` 发起问答或修订。`replace` 用用户选定或编辑过的回答直接替换初始选区。`edit` 保存手动编辑。`restore` 恢复历史版本。后三种都无需再次调用模型。
+- 改写 ABC 为 DEF，返回 `DEF`。删除选区，返回空字符串。在 ABC 后补一句，返回包含原文和新增句子的完整替换稿。若需要明确的前插、后插、删除或批注，可点「动作」请求建议，或使用本地工具栏。跨文件移动和任意坐标写入不对模型开放。
+- `send` 发起问答、修订或动作建议。`suggestAction: true` 只生成一条建议。用户采用时，视图操作在本页执行，`adopt` 从服务端原始记录取出写入参数。工具栏的 `annotate` 管理批注，`canvasEdit` 提交正文编辑。
+- `replace` 用用户选定或编辑过的回答直接替换初始选区。`edit` 保存手动编辑。`restore` 恢复历史版本。后三种都无需再次调用模型。
 - `confirm` 和 `discard` 处理待确认提案。打开、关闭、改确认设置、选择版本和写磁盘都由用户及本机工作台控制。模型没有这些操作的调用权限。
 
 点击「修订」会补上 `Revise:` 并提交。服务端按请求生成 `allowed`，模型只能返回其中一个目标和替换内容，或者不给出修改。举例来说，选中 Markdown 链接里的 ABC 后，下面的建议只会替换三个字符。
@@ -147,9 +154,9 @@ const selection = {
 | `nearby` | 为局部衔接替换包含选区的上下文窗口。需改到选区，前后都没变时按选区处理。HTML 预览不提供此权限 | 查看差异后确认 |
 | `document` | 只有主动勾选「全文」才提供此目标。此时模型返回当前文件的完整新正文 | 查看差异后确认 |
 
-「每次修订确认」会让所有替换进入预览。「无需确认」自动写入可接受的提案。请求途中更改策略时采用提交时与处理时较严格的一项。已经进入预览的提案仍需处理。手动保存源码及版本恢复由用户直接发起。
+「每次修订确认」会让正文替换和工具编辑进入预览。「无需确认」自动写入可接受的提案。请求途中更改策略时采用提交时与处理时较严格的一项。已经进入预览的提案仍需处理。手动保存源码及版本恢复由用户直接发起。
 
-**例如选中一处 ABC，要求把整篇所有 ABC 改成 DEF**。局部模式没有 `document` 权限。模型应说明范围不足，越权目标会被拒绝。要改整篇，请勾选「全文」重新提交。全文模式是一次整篇重写，无法保证找齐所有匹配项或只改变目标词。建议保留确认并核对差异。逐项审核与跨文件批量替换列于 [TODO](../TODO.md)。
+**例如选中一处 ABC，要求把整篇所有 ABC 改成 DEF**。局部模式没有 `document` 权限。模型应说明范围不足，越权目标会被拒绝。若要精确替换，可在「查找」中检查命中数量，点「全部替换」，或勾选「全文」请求 `replaceAll` 动作建议。这两种方式都按原始全文做字面替换，包含链接、属性和长词中的子串。勾选「全文」点「修订」则是一次整篇重写，无法保证找齐所有匹配项或只改变目标词。建议保留确认并核对差异。逐项审核与跨文件批量替换列于 [TODO](../TODO.md)。
 
 Markdown 写回 Markdown，TXT 和 PDF 写回文字。HTML 预览内局部替换按纯文本转义，源码视图和全文改写会将模型给出的 HTML 写入磁盘。工作台的受限预览不能保证写回的源文件安全。把 HTML 当网页运行前，请检查脚本、事件属性和资源链接。
 
@@ -174,7 +181,7 @@ Markdown 写回 Markdown，TXT 和 PDF 写回文字。HTML 预览内局部替换
 python3 -m pip install -r requirements-pdf.txt playwright==1.58.0
 python3 -m playwright install chromium
 python3 -m unittest discover -v
-python3 -m unittest tests.canvas_browser tests.text_canvas_browser tests.workspace_browser tests.pdf_browser -v
+python3 -m unittest tests.canvas_browser tests.text_canvas_browser tests.workspace_browser tests.pdf_browser tests.actions_browser -v
 ```
 
 [后台测试](../tests/test_workspace.py)、[文件保存测试](../tests/test_file_store.py)、[文本视图测试](../tests/text_canvas_browser.py)、[PDF 视图测试](../tests/pdf_browser.py)和[浏览器联调](../tests/workspace_browser.py)使用临时文件与模拟回答。Windows 可将 `python3` 换成 `py -3`。日常运行工作台无需安装 Playwright 或 TypeScript。

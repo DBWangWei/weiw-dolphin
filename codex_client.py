@@ -172,7 +172,7 @@ def _command(env):
     )
 
 
-def run_codex(prompt, revision, learn=False):
+def run_codex(prompt, revision, learn=False, *, suggest=False):
     env = _environment()
     cli = _command(env)
 
@@ -188,6 +188,10 @@ def run_codex(prompt, revision, learn=False):
     props = {"answer": txt}
     if revision:
         props["edits"] = {"type": "array", "items": obj({"id": txt, "text": txt})}
+    if suggest:
+        props["canvasAction"] = obj(
+            {"op": txt, "text": txt, "query": txt, "color": txt}
+        )
     if learn:
         props["signals"] = signal_schema(obj, txt)
     with tempfile.TemporaryDirectory(prefix="reader-") as tmp:

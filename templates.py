@@ -23,6 +23,7 @@ class Templates:
         if directory.resolve() == DEFAULTS.resolve():
             raise ReaderError("数据目录不能是仓库根目录。请指定单独的 --data-dir。")
         self.workspace = workspace
+        self.modes = dict(MODES, action="画布动作建议") if workspace else MODES
         self.directory = directory
         directory.mkdir(parents=True, exist_ok=True)
 
@@ -32,10 +33,12 @@ class Templates:
             yield
 
     def _filename(self, name):
-        if name not in MODES:
+        if name not in self.modes:
             raise ReaderError("未知的提示词模式。")
         prefix = (
-            "workspace_" if self.workspace and name in ("common", "revision") else ""
+            "workspace_"
+            if self.workspace and name in ("common", "revision", "action")
+            else ""
         )
         return prefix + name + ".md"
 
@@ -52,7 +55,7 @@ class Templates:
         rev = hashlib.sha256(packed([default, custom, text]).encode()).hexdigest()
         return dict(
             name=name,
-            label=MODES[name],
+            label=self.modes[name],
             text=text,
             default=default,
             custom=custom,
@@ -61,7 +64,7 @@ class Templates:
 
     def entries(self):
         with self._locked():
-            return [self._entry(n) for n in MODES]
+            return [self._entry(n) for n in self.modes]
 
     def edit(self, req):
         name = req.get("name")

@@ -14,8 +14,18 @@ function createTextCanvas(root, doc, view, onDraft = (_text) => {}) {
   let text = doc.text;
   let disposed = false;
 
-  const codePoint = (offset) => Array.from(text.slice(0, offset)).length;
-  const unit = (point) => Array.from(text).slice(0, point).join('').length;
+  // Each astral code point adds one UTF-16 unit. Cache only these exceptions
+  // so that rendering many marks doesn't copy the document for each endpoint.
+  let pairs;
+  const astral = () => pairs ??= Array.from(text.matchAll(/[\u{10000}-\u{10ffff}]/gu), m => m.index);
+  function codePoint(offset) {
+    const list = astral();
+    return offset - lowerBound(list.length, i => list[i] + 1 >= offset);
+  }
+  function unit(point) {
+    const list = astral();
+    return point + lowerBound(list.length, i => list[i] - i >= point);
+  }
   const bounds = (start, end) => ({ start: codePoint(start), end: codePoint(end) });
   function locationAt(offset) {
     const line = text.slice(0, offset).split('\n').length;
@@ -157,6 +167,7 @@ function createTextCanvas(root, doc, view, onDraft = (_text) => {}) {
     surface.value = text;
     surface.addEventListener('input', () => {
       text = surface.value;
+      pairs = null;
       onDraft(text);
     }, { signal });
   } else {
@@ -271,7 +282,7 @@ function createTextCanvas(root, doc, view, onDraft = (_text) => {}) {
           (i) => span(node, 0, i + 1).getBoundingClientRect().bottom > top);
         const b = rect.bottom <= bottom ? size : lowerBound(size,
           (i) => span(node, i, size).getBoundingClientRect().top >= bottom);
-        if (a < b) pieces.push({ node, value: node.data.slice(a, b),
+        if (a < b) pieces.push({ node, value: marks ? marks.read(node, a, b) : node.data.slice(a, b),
           start: run.exact ? run.start + a : run.start, end: run.exact ? run.start + b : run.end });
       }
       return pieces;
@@ -313,6 +324,7 @@ function createTextCanvas(root, doc, view, onDraft = (_text) => {}) {
       const pieces = scope === 'visible' ? visiblePieces() : runs.map((r) => ({ node: r.node, value: r.node.data }));
       let previous;
       for (const piece of pieces) {
+        if (!piece.value) continue;
         const block = piece.node.parentElement.closest('p,h1,h2,h3,h4,h5,h6,li,pre,blockquote,td,th,div,article');
         if (block !== previous) {
           if (value) value += '\n';
@@ -328,6 +340,33 @@ function createTextCanvas(root, doc, view, onDraft = (_text) => {}) {
     return { ref, scope, format, text: value, granularity: 'exact' };
   }
 
+  let marks;
+  function mappedRanges({start, end}) {
+    if (source || disposed || !Number.isInteger(start) || !Number.isInteger(end) ||
+        start < 0 || start >= end || end > codePoint(text.length)) return [];
+    const a = unit(start), b = unit(end);
+    const ranges = [];
+    let pos = a;
+    // An attribute, Markdown delimiter or decoded entity has no exact glyph
+    // range. Don't move its annotation to a nearby run or a repeated phrase.
+    for (let i = lowerBound(runs.length, i => runs[i].end > a); i < runs.length; i++) {
+      const run = runs[i];
+      if (run.start >= b) break;
+      if (!run.exact || /\S/.test(text.slice(pos, run.start))) return [];
+      const left = Math.max(a, run.start);
+      pos = Math.min(b, run.end);
+      ranges.push(span(run.node, left - run.start, pos - run.start));
+    }
+    return /\S/.test(text.slice(pos, b)) ? [] : ranges;
+  }
+  function canDisplay(range) {
+    return mappedRanges(range).some(r => Array.from(r.getClientRects()).some(rect => rect.width && rect.height));
+  }
+  function decorate(items = [], hidden = [], focus = null) {
+    if (source || disposed || (!items.length && !hidden.length && !focus && !marks)) return;
+    marks ??= createCanvasMarks(surface, mappedRanges);
+    marks.decorate(items, hidden, focus);
+  }
   const painted = new Map();
   function highlight(selected, locked = []) {
     if (source || disposed || !window.CSS?.highlights || !window.Highlight) return;
@@ -350,14 +389,15 @@ function createTextCanvas(root, doc, view, onDraft = (_text) => {}) {
   }
   function dispose() {
     disposed = true;
+    marks?.dispose();
     events.abort();
     for (const [key, value] of painted) if (CSS.highlights.get(key) === value) CSS.highlights.delete(key);
     surface.remove();
   }
-  /** @type {import('./canvas').Canvas} */
+  /** @type {import('./canvas').FileCanvas} */
   const canvas = {
     ref, capabilities: { formats: ['text', 'markdown'], targets: ['range', 'document'], saveModes: doc.format === 'pdf' ? ['export'] : ['save'] },
-    getSelection: selection, onSelectionChange, read, getLocation, reveal,
+    getSelection: selection, onSelectionChange, read, getLocation, reveal, decorate, canDisplay,
   };
   return { ...canvas, dispose, visibleRange, getText: () => text, highlight };
 }

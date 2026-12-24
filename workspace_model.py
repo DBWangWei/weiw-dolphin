@@ -19,6 +19,59 @@ the user explicitly requests changes to it. Do not add active elements, external
 All reference files are read-only. If unsupported, explain why in answer and return edits: []."""
 
 
+ACTION_RULES = """Recommend at most ONE action. Only use canvasActions listed in the input.
+Return canvasAction={op,text,query,color}, all strings. No files, IDs, offsets or commands.
+Unused fields are empty strings. Use op=none if unsupported. For highlight, underline, strike
+or note, color is yellow, green, blue, pink, purple or orange and text is an optional comment
+(required for note). These annotating actions, hide, show, replace, insertBefore, insertAfter
+and delete act on the supplied selection only. For replace and insert*, text is the new content
+only. For find or makeVisible, query is a literal search string. For replaceAll (whole file only),
+query is the exact nonempty literal and text its replacement. showAll reveals hidden passages.
+revealNext reveals one. Never add active elements, external resources or scripts.
+Reference files are read-only. Explain the suggestion without claiming it has run."""
+
+MARKS = ("highlight", "underline", "strike", "note")
+
+
+def action_options(target):
+    ops = ["none", "find", "makeVisible", "revealNext", "showAll"]
+    if target and target.get("whole"):
+        ops.append("replaceAll")
+    elif target:
+        ops.extend(
+            [*MARKS, "hide", "show", "replace", "insertBefore", "insertAfter", "delete"]
+        )
+    return ops
+
+
+def validate_action(item, target):
+    """Accept only typed suggestions. Coordinates are never supplied by Codex."""
+    if (
+        not isinstance(item, dict)
+        or set(item) != {"op", "query", "text", "color"}
+        or not all(isinstance(v, str) for v in item.values())
+    ):
+        raise ReaderError("动作建议的格式不正确。")
+    op = item["op"]
+    if op not in action_options(target):
+        raise ReaderError("建议超出当前允许的操作范围。")
+    if op == "none":
+        return None
+    result = {"op": op}
+    if op in ("find", "makeVisible", "replaceAll"):
+        result["query"] = clean_text(item["query"], 6000)
+    if op in MARKS:
+        if item["color"] not in ("yellow", "green", "blue", "pink", "purple", "orange"):
+            raise ReaderError("不支持这种批注颜色。")
+        result["color"] = item["color"]
+        result["text"] = clean_text(item["text"], 8000, op != "note")
+    if op in ("replace", "replaceAll", "insertBefore", "insertAfter"):
+        result["text"] = clean_text(
+            item["text"], MAX_CONTEXT, op in ("replace", "replaceAll")
+        )
+    return result
+
+
 def current_span(target, history):
     """Rebase only through precisely recorded, non-overlapping accepted edits."""
     if target is None:
@@ -79,6 +132,7 @@ def prepare(
     settings,
     *,
     surroundings=None,
+    suggest=False,
 ):
     """Freeze context on submission. No implicit other files, full source, or transcript."""
     preview_html = view == "preview" and doc.format == "html"
@@ -133,11 +187,18 @@ def prepare(
             after=clean_text(surroundings.get("after"), NEAR, True),
         )
     data["allowed"] = list(allowed) if revision else []
+    if suggest:
+        data["canvasActions"] = action_options(target)
     payload = packed(data)
     if len(payload) > MAX_CONTEXT:
         raise ReaderError("本次上下文超过 10 万字符，请缩小选区或减少引用文件。")
     prompt = "\n\n".join(
-        (template, CONTRACT, REVISION if revision else QUESTION, payload)
+        (
+            template,
+            CONTRACT,
+            ACTION_RULES if suggest else REVISION if revision else QUESTION,
+            payload,
+        )
     )
     return prompt, allowed if revision else {}
 

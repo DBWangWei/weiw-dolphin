@@ -18,3 +18,4 @@ latest.html
 preferences.lock
 prompts/.lock
 .local-*
+*.weiw.json

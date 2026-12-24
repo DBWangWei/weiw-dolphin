@@ -12,12 +12,22 @@ from contextlib import closing
 from pathlib import Path
 
 import codex_client
+from annotations import AnnotationStore
+from canvas_edits import annotation_movement, plan_edit
 from document import asset, clean_text, packed
 from errors import ReaderError
 from file_store import StoredFile
 from preferences import Preferences, _now
 from templates import Templates
-from workspace_model import MAX_CONTEXT, capture, current_span, plan, prepare
+from workspace_model import (
+    MARKS,
+    MAX_CONTEXT,
+    capture,
+    current_span,
+    plan,
+    prepare,
+    validate_action,
+)
 
 
 def choose_files():
@@ -86,6 +96,7 @@ class Workspace:
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="workspace")
         self.docs = {}
         self.opened = {}
+        self.annotations = {}
         self.chat = {}
         self.jobs = {}
         self.serial = 0
@@ -130,6 +141,7 @@ class Workspace:
         if any(doc.output in (d.path, d.output) for d in self.docs.values()):
             doc.close()
             raise ReaderError("输出文件已在工作台中打开，无法同时编辑。")
+        self.annotations[doc.doc_id] = AnnotationStore(doc)
         self.docs[doc.doc_id] = doc
         self.opened[doc.doc_id] = self.serial + 1
         with closing(sqlite3.connect(self.log)) as db:
@@ -154,6 +166,7 @@ class Workspace:
         doc.close()
         del self.docs[doc.doc_id]
         del self.opened[doc.doc_id]
+        del self.annotations[doc.doc_id]
 
     def get(self, doc_id):
         if not isinstance(doc_id, str) or doc_id not in self.docs:
@@ -193,13 +206,28 @@ class Workspace:
     def document(self, boot):
         values = {
             "BOOT": packed(boot),
-            "STYLES": asset("workspace.css")
-            + "\n"
-            + asset("text_canvas.css")
-            + "\n"
-            + asset("pdf_canvas.css"),
+            "STYLES": "\n".join(
+                asset(p)
+                for p in (
+                    "workspace.css",
+                    "text_canvas.css",
+                    "pdf_canvas.css",
+                    "canvas_marks.css",
+                    "canvas_tools.css",
+                )
+            ),
+            "TOOLS": asset("canvas_tools.html"),
+            "DIALOGS": asset("canvas_dialogs.html"),
             "SCRIPTS": "\n;\n".join(
-                asset(p) for p in ("text_canvas.js", "pdf_canvas.js", "workspace.js")
+                asset(p)
+                for p in (
+                    "canvas_marks.js",
+                    "text_canvas.js",
+                    "pdf_canvas.js",
+                    "canvas_actions.js",
+                    "canvas_tools.js",
+                    "workspace.js",
+                )
             ),
         }
         return re.sub(
@@ -226,13 +254,20 @@ class Workspace:
                     pdfSpans=d.pdf_spans,
                     pdfRevised=d.pdf_revised,
                     history=d.history(),
+                    annotations=self.annotations[d.doc_id].view(),
                 )
                 for d in self.docs.values()
             ]
             histories = {d["documentId"]: d["history"] for d in documents}
 
+            reviewing = {
+                j.get("_origin") for j in self.jobs.values() if j.get("_origin")
+            }
+
             def public(item):
                 data = {k: v for k, v in item.items() if not k.startswith("_")}
+                if item["id"] in reviewing:
+                    data["reviewing"] = True
                 data["target"] = current_span(
                     item.get("_reserved", item.get("target")),
                     histories[item["documentId"]],
@@ -292,11 +327,27 @@ class Workspace:
         with self.lock:
             if action == "template":
                 return self.templates.edit(raw)
-            if action == "close" or "opened" in raw:
+            if (
+                action in ("close", "annotate", "canvasEdit", "adopt")
+                or "opened" in raw
+            ):
                 doc = self.check_opened(raw)
             if action == "close":
                 self.check_base(doc, raw.get("base"))
                 self.close_file(doc)
+            elif action == "adopt":
+                self.check_base(doc, raw.get("base"))
+                self.adopt(doc, raw)
+            elif action in ("annotate", "canvasEdit"):
+                self.check_base(doc, raw.get("base"))
+                if raw.get("view") not in ("preview", "source") or (
+                    doc.format == "pdf" and not doc.text.strip()
+                ):
+                    raise ReaderError("当前视图只读。")
+                if action == "annotate":
+                    self.annotations[doc.doc_id].edit(raw)
+                else:
+                    self.canvas_edit(doc, raw)
             elif action == "policy":
                 value = raw.get("policy")
                 if value not in ("always", "outside", "never"):
@@ -318,6 +369,7 @@ class Workspace:
                 else:
                     text = clean_text(raw.get("text"), 2_000_000, True)
                 doc.commit(doc.version, text, action)
+                self.annotations[doc.doc_id].changed()
             elif action in ("confirm", "discard", "dismiss"):
                 job = self.jobs.get(raw.get("job"))
                 expected = "error" if action == "dismiss" else "preview"
@@ -345,6 +397,98 @@ class Workspace:
                 raise ValueError("action")
             self.serial += 1
             return self.view()
+
+    def adopt(self, doc, raw):
+        """Use only the saved suggestion and its own original target, once."""
+        key = raw.get("suggestionId")
+        entry = self.chat.get(key) if isinstance(key, str) else None
+        if (
+            not entry
+            or not entry.get("suggestion")
+            or entry["documentId"] != doc.doc_id
+        ):
+            raise ReaderError("找不到本文件的动作建议。")
+        if entry.get("adopted") or any(
+            j.get("_origin") == key for j in self.jobs.values()
+        ):
+            raise ReaderError("已经采用或正在核对这条建议。")
+        target = current_span(entry["target"], doc.history())
+        suggestion = entry["suggestion"]
+        op = suggestion["op"]
+        if not target or bool(target.get("whole")) != (op == "replaceAll"):
+            raise ReaderError("原文已变化，请重新选取并请求动作。")
+        a, b = target["start"], target["end"]
+        if op in MARKS:
+            self.annotations[doc.doc_id].edit(
+                dict(
+                    op="add",
+                    revision=raw.get("revision"),
+                    kind=op,
+                    color=suggestion["color"],
+                    note=suggestion["text"],
+                    start=a,
+                    end=b,
+                    quote=doc.text[a:b],
+                )
+            )
+            self.record_adoption(key)
+        else:
+            self.canvas_edit(
+                doc,
+                dict(
+                    suggestion,
+                    view=entry["view"],
+                    start=a,
+                    end=b,
+                    quote=doc.text[a:b],
+                    whole=bool(target.get("whole")),
+                ),
+                origin=key,
+            )
+
+    def record_adoption(self, key):
+        entry = self.chat[key]
+        entry["adopted"] = True
+        try:
+            with closing(sqlite3.connect(self.log)) as db, db:
+                db.execute(
+                    "UPDATE messages SET payload=? WHERE id=?", (packed(entry), key)
+                )
+        except sqlite3.Error:
+            entry["warning"] = (
+                "内容已保存，但采用状态未能写入历史库。重启后请勿重复采用。"
+            )
+
+    def canvas_edit(self, doc, raw, *, origin=None):
+        """Local tools use the same locks, preview policy and history as a revision."""
+        labels = {
+            "replace": "替换",
+            "insertBefore": "前插",
+            "insertAfter": "后插",
+            "delete": "删除",
+            "move": "移动",
+            "replaceAll": "全部替换",
+        }
+        scope, span, text = plan_edit(doc, raw)
+        self.check_locks(doc, span)
+        op = raw["op"]
+        job = dict(
+            id=secrets.token_urlsafe(20),
+            documentId=doc.doc_id,
+            kind="canvas",
+            _op=op,
+            _origin=origin,
+            _movement=annotation_movement(raw),
+            view=raw["view"],
+            instruction=labels[op],
+            target=span,
+            time=_now(),
+            quote=doc.text[span["start"] : min(span["start"] + 500, span["end"])],
+            status="queued",
+            _policy=self.policy,
+            answer="已执行本地编辑。",
+        )
+        self.propose(job, doc, scope, span, text)
 
     def references(self, raw, doc):
         refs = raw.get("refs", [])
@@ -388,6 +532,11 @@ class Workspace:
             "用回答替换原文" if direct else clean_text(raw.get("message"), 6000).strip()
         )
         revision = direct or instruction.startswith("Revise:")
+        suggest = raw.get("suggestAction") is True
+        if suggest and (
+            revision or raw.get("answerId") or raw.get("view") == "original"
+        ):
+            raise ReaderError("请直接选择当前文档的内容，再请求动作建议。")
         if not instruction or (not direct and revision and not instruction[7:].strip()):
             raise ReaderError("请填写问题或修改要求。")
         if doc.format == "pdf" and not doc.text.strip():
@@ -453,6 +602,7 @@ class Workspace:
             id=jid,
             documentId=doc.doc_id,
             kind=kind,
+            suggestAction=suggest,
             view=view,
             instruction=instruction,
             quote=quote,
@@ -470,7 +620,9 @@ class Workspace:
             return
         prefs = Preferences(self.directory / "preferences.json", doc.doc_id)
         settings = prefs.state()
-        template, _ = self.templates.capture(kind, bool(parent), settings["enabled"])
+        template, _ = self.templates.capture(
+            "action" if suggest else kind, bool(parent), settings["enabled"]
+        )
         prompt, allowed = prepare(
             doc,
             target,
@@ -483,6 +635,7 @@ class Workspace:
             template,
             settings,
             surroundings=surroundings,
+            suggest=suggest,
         )
         self.jobs[jid] = job
         self.pool.submit(self.worker, job, prompt, allowed, prefs, settings)
@@ -493,11 +646,18 @@ class Workspace:
             job["status"] = "running"
             self.serial += 1
         try:
-            result = codex_client.run_codex(prompt, revision, settings["enabled"])
+            options = {"suggest": True} if job.get("suggestAction") else {}
+            result = codex_client.run_codex(
+                prompt, revision, settings["enabled"], **options
+            )
             answer = clean_text(result["answer"], MAX_CONTEXT)
             with self.lock:
                 doc = self.get(job["documentId"])
                 job["answer"] = answer
+                if job.get("suggestAction"):
+                    job["suggestion"] = validate_action(
+                        result.get("canvasAction"), job["target"]
+                    )
                 proposal = plan(doc, allowed, result, job["view"]) if revision else None
                 if proposal:
                     self.propose(job, doc, *proposal)
@@ -531,6 +691,8 @@ class Workspace:
         self.check_locks(doc, moved, job["id"])
         before = doc.text[moved["start"] : moved["end"]]
         if before == text:
+            if job["kind"] == "canvas":
+                raise ReaderError("正文没有变化。")
             self.finish(job)
             return
         policies = (job["_policy"], self.policy)
@@ -548,13 +710,17 @@ class Workspace:
         self.check_locks(doc, span, job["id"])
         a, b = span["start"], span["end"]
         updated = doc.text[:a] + text + doc.text[b:]
-        doc.commit(
-            span["version"],
-            updated,
-            job["kind"],
-            span=dict(start=a, end=b, length=len(text)),
-        )
+        change = dict(start=a, end=b, length=len(text))
+        # Reserve the selection until acceptance, but log the actual insertion
+        # so references to the unchanged words can survive.
+        if job.get("_op") in ("insertBefore", "insertAfter"):
+            at = a if job["_op"] == "insertBefore" else b
+            change = dict(start=at, end=at, length=len(text) - (b - a))
+        doc.commit(span["version"], updated, job["kind"], span=change)
+        self.annotations[doc.doc_id].changed(job.get("_movement"))
         job["version"] = doc.version
+        if job.get("_origin"):
+            self.record_adoption(job["_origin"])
         self.finish(job)
 
     def finish(self, job):
