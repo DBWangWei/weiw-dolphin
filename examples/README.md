@@ -1,8 +1,8 @@
 # 两块样品，先测哪一块？
 
-[返回项目首页](../README.md) · [五页 PowerPoint](model-disagreement.pptx) · [讲稿 JSON](model-disagreement.json) · [演示启动器](打开示例.command)
+[返回项目首页](../README.md) · [五页 PowerPoint](model-disagreement.pptx) · [讲稿 JSON](model-disagreement.json) · [首次安装](../README.md#快速启动)
 
-双击本目录的 **打开示例.command**。左边的五页文字与 PowerPoint 的讲者备注对应。演示过程中，工作台修改自己的副本，PowerPoint、源 JSON 和日常工作台的偏好均保持原状。数据只用于说明两个候选模型的分歧，不代表实验结果。
+Windows 双击本目录的 [start-demo.cmd](start-demo.cmd)，macOS 双击[打开示例.command](打开示例.command)。左边的五页文字与 PowerPoint 的讲者备注对应。演示过程中，工作台修改自己的副本，PowerPoint、源 JSON 和日常工作台的偏好均保持原状。数据只用于说明两个候选模型的分歧，不代表实验结果。
 
 ![五页幻灯片总览](../docs/assets/slide-overview.png)
 
@@ -83,6 +83,14 @@
 
 要从全新状态再走一遍，可在**仓库根目录**运行下列命令。它使用一个新的临时数据目录和独立端口，已有演示记录不变。
 
+**Windows · PowerShell**
+
+```powershell
+.\examples\start-demo.cmd --data-dir (Join-Path $env:TEMP ([guid]::NewGuid().ToString())) --port 45686
+```
+
+**macOS · 终端**
+
 ```sh
-python3 reader.py examples/model-disagreement.json --data-dir "$(mktemp -d)" --port 45686
+python3 reader.py --demo --data-dir "$(mktemp -d)" --port 45686
 ```

@@ -66,7 +66,9 @@
 
 ### 3. 本机 Codex CLI 请求模型
 
-[codex_client.py](../codex_client.py) 从 `~/.codexpro`、`~/.codex-pro`、`~/.codex` 中选择第一个含 `config.toml` 的目录作为 `CODEX_HOME`。本机配置提供登录状态和模型选择。模型服务可能在远端，网页无需保存 API 密钥。
+[codex_client.py](../codex_client.py) 优先读取 `CODEX_HOME`，未指定时按[配置查找顺序](../README.md#打开自己的讲稿)选用当前用户的 Codex 目录。本机配置提供登录状态和模型选择。模型服务可能在远端，网页无需保存 API 密钥。
+
+Windows 版从 `PATH` 中的绝对路径和 `%APPDATA%\npm` 查找 `codex.exe` 或标准 npm 全局安装的 `codex.cmd`。遇到 npm 启动器时，直接用 `node.exe` 运行包内的 `bin/codex.js`。这样无需让命令解释器解析模型参数或提示词。超时后，Windows 用 `taskkill /T /F` 结束本次调用及其子进程，macOS 向本次调用的进程组发出终止信号。
 
 以下命令节选说明数据怎样传递。程序在独立的临时目录里创建输出模式文件，另有关闭工具的参数。完整参数以代码为准。
 
@@ -170,15 +172,22 @@ If the request requires broader scope, return no edits and explain the limitatio
 
 真正需要核验数字时，建议用户明确选择计算模式，提供待核对的输入和公式。单独的受限环境执行代码，列出可复算的输入、过程、结果、误差和失败信息。正文仍需独立提交。需要长期资料积累时，可按项目单独选择研究模式，明确哪些文件可以读、哪些结论可以记住、如何删除记忆。这些能力仍在 [TODO](../TODO.md) 中。
 
+### 偏好删除与迟到的回答
+
+假设你先提交「以后用英文回答」，随后在偏好面板删除这条规则。即使模型此时才返回，工作台也不会让旧请求重新添加它。Windows 的系统时钟可能让两次操作得到相同的时间戳，所以工作台会把提交时的偏好版本与最近一次删除、修改已有条目或切换自动学习时的版本比较。删除之后提交的新请求仍能学到同一条规则。对同一进程内连续发出的请求，程序还会保证提交时间严格递增，以便在回答顺序颠倒时判断先后。
+
 ## 启动入口与代码位置
 
-`启动工作台.command` 是 Finder 可以双击的启动入口。它只负责找到同目录的 `reader.py`，把参数原样传给系统 Python。命令行直接运行 `python3 reader.py` 也会启动同一个服务。旧版把 Python、提示词和网页组装逻辑放在一个启动文件里，独立版本把这些职责分开，方便分别测试、替换和审查。
+Windows 双击 [start-reader.cmd](../start-reader.cmd)，启动器依次尝试 `py -3` 和 `python`，启用 UTF-8。macOS 双击[启动工作台.command](../启动工作台.command)，使用系统 Python。两者都运行同一个 [reader.py](../reader.py)。两个示例启动器都传入 `--demo`，由 Python 统一选择五页讲稿、独立端口和数据目录。
+
+同一端口再次启动时，工作台先核对讲稿和数据目录的标识，匹配后为已有进程生成新的浏览器入口。Windows 关闭监听端口的地址复用，防止第二个实例占用同一端口。即使换了端口，同一份讲稿也只允许一个进程持有文档锁。偏好和模板各自使用短期文件锁，允许不同讲稿共享设置。
 
 浏览器拿到临时页面令牌，不读取 Codex 登录信息。启动链接只使用一次，之后跳转到根路径。服务校验本机 Host、会话 Cookie、写操作的 Origin 和页面令牌。后台轮询也要求页面令牌，避免同一端口换文档后旧标签页接收新内容。页面访问仅限本机，模型服务仍可能在远端。
 
 | 模块 | 责任 |
 | --- | --- |
 | [reader.py](../reader.py) | 启动 HTTP 服务、校验来源、处理任务、保留选区、控制提交 |
+| [file_lock.py](../file_lock.py) | 文档、偏好和模板的跨进程互斥。Windows 使用 `msvcrt.locking`，macOS 使用 `fcntl.flock` |
 | [document.py](../document.py) | 只读取结构化文本，转义后注入自带页面，原子更新离线副本 |
 | [frontend/reader.html](../frontend/reader.html)、[chat.js](../frontend/chat.js) | 阅读和导出、浏览器选区转换、异步任务、引用和历史 |
 | [frontend/preferences.js](../frontend/preferences.js)、[preferences.py](../preferences.py) | 偏好管理、提取与去重、优先级、候选项和文件锁 |

@@ -2,9 +2,22 @@
 
 在讲稿里选一句话，向右侧的 Codex 提问。你可以继续追问，挑一句回答替换原文，或直接让模型修订。每次写入都能查看差异、撤销或恢复。
 
-[五页示例](#五页示例) · [全部操作案例](examples/README.md) · [打开自己的讲稿](#打开自己的讲稿) · [提示词与偏好](#调整提示词与偏好) · [架构说明](docs/architecture.md)
+[快速启动](#快速启动) · [五页示例](#五页示例) · [全部操作案例](examples/README.md) · [打开自己的讲稿](#打开自己的讲稿) · [提示词与偏好](#调整提示词与偏好) · [架构说明](docs/architecture.md)
 
 [可离线切换的交互架构图](docs/architecture.html) — 下载这个 HTML 文件，用浏览器打开，即可切换「提问与追问」「AI 修订」「用回答替换」「重启工作台」四种场景，查看各自的数据流。无需启动工作台或连接网络。
+
+## 快速启动
+
+1. [下载 ZIP](https://github.com/DBWangWei/weiw-reader/archive/refs/heads/main.zip)，**解压整个文件夹**。工作台只用 Python 3.9 及以上版本的标准库。Windows 可从 [Python 官网](https://www.python.org/downloads/windows/) 安装，确保命令提示符中能运行 `py -3 --version` 或 `python --version`。
+2. 要提问或让 AI 修订，请在同一台电脑上安装 [Codex CLI](https://developers.openai.com/codex/cli/)，运行 `codex login` [完成登录](https://developers.openai.com/codex/auth/)。Windows 请在**命令提示符**中运行 `codex login status` 确认，单独装在 WSL 中的 Codex 不会被 Windows 启动器调用。只读讲稿可跳过这一步。
+3. 第一次使用，建议双击下表中的**五页示例**。浏览器会自动打开，使用期间请保留终端窗口。结束时在终端按 `Ctrl+C`。
+
+| 系统 | 五页示例，独立保存练习记录 | 日常工作台，默认打开[三页术语练习](examples/demo.json) |
+| --- | --- | --- |
+| Windows | [examples/start-demo.cmd](examples/start-demo.cmd) | [start-reader.cmd](start-reader.cmd) |
+| macOS | [examples/打开示例.command](examples/打开示例.command) | [启动工作台.command](启动工作台.command) |
+
+Windows 也可以把自己的 JSON 或工作台 HTML 文件拖到 `start-reader.cmd` 上打开。若浏览器未自动打开，请参阅[命令行启动方式](#打开自己的讲稿)。
 
 ## 五页示例
 
@@ -13,8 +26,6 @@
 [![五页幻灯片预览，依次展示选样问题、预测分歧、互信息、权重更新和实验目标](docs/assets/slide-overview.png)](examples/model-disagreement.pptx)
 
 [下载 PowerPoint，含中文讲者备注](examples/model-disagreement.pptx) · [查看配套讲稿](examples/model-disagreement.json) · [逐步操作与预期结果](examples/README.md)
-
-在 Mac 上下载仓库后，双击 [examples/打开示例.command](examples/打开示例.command)，保留终端窗口。也可以在仓库根目录运行 `./examples/打开示例.command`。需要 Python 3.9 或更高版本，问答与 AI 修订另需已登录的 Codex CLI。
 
 工作台打开与幻灯片备注相同的 **JSON 讲稿**，不会改写 PPTX。示例的历史、偏好和个人模板单独保存。以下截图来自一次实际操作，模型措辞可能有所不同。
 
@@ -67,13 +78,23 @@
 
 ## 打开自己的讲稿
 
-双击根目录的 [启动工作台.command](启动工作台.command) 会打开原有的[三页术语练习](examples/demo.json)。要打开自己的文件，在仓库目录运行下列命令，将路径换成实际讲稿位置。
+在解压后的仓库根目录运行对应命令，将路径换成实际讲稿位置。路径中可以有中文和空格。
+
+**Windows · PowerShell 或命令提示符**
+
+```powershell
+.\start-reader.cmd "D:\研究材料\汇报 讲稿.json"
+```
+
+**macOS · 终端**
 
 ```sh
 python3 reader.py "/path/to/讲稿.json"
 ```
 
-工作台使用 Python 标准库。按顺序在 `~/.codexpro`、`~/.codex-pro`、`~/.codex` 查找 `config.toml`，使用首个匹配的目录。默认监听 `127.0.0.1:45683`，五页示例使用 `45685`。可用 `--port` 指定其他端口，用 `--no-open` 在终端显示三分钟有效的一次性入口。请勿转发入口链接。停止服务请按 Control + C。
+默认监听 `127.0.0.1:45683`，五页示例使用 `45685`。端口冲突时可在命令末尾加 `--port 45686`。加 `--no-open` 可在终端显示三分钟有效的一次性入口，例如 `.\examples\start-demo.cmd --no-open`。请勿转发入口链接。
+
+**Codex 配置**优先使用环境变量 `CODEX_HOME` 指定的已有目录，须用绝对路径。未指定时，工作台在用户主目录下依次检查 `.codexpro`、`.codex-pro`、`.codex`，先找 `config.toml`，再按相同顺序找 `auth.json`，最后尝试已有的 `.codex` 目录。Windows 的主目录是 `%USERPROFILE%`。若已在终端里设置临时环境变量，请从同一终端启动工作台。
 
 - **JSON 讲稿**按阅读顺序排列。每块文字有唯一的非纯数字 ID、正整数页码 `page`、显示名称 `label`、分组 `group` 和纯文本 `text`。页码按非递减顺序排列。参考[示例文件](examples/model-disagreement.json)。
 - **旧版工作台 HTML** 需含 `readerBlocks` 数据。程序合并 `localSnapshot.blocks` 中的改动作为第 0 版，只导入可编辑文字，不执行输入脚本。图片、媒体、手写批注、旧聊天与历史仍留在原工作台。当前不能直接打开 PPTX 或任意网页。
@@ -97,7 +118,12 @@ python3 reader.py "/path/to/讲稿.json"
 
 ## 数据与备份
 
-默认数据目录为 `~/Library/Application Support/WeiW Reader Standalone/`，五页示例使用其中的 `Demo/` 子目录。可用 `--data-dir` 指定独立目录。`preferences.json` 保存偏好与候选项，`prompts/` 保存个人模板，`documents/<文档标识>/` 保存 `history.sqlite3` 和正文副本 `latest.html`。
+| 系统 | 默认数据目录 |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\WeiW Reader Standalone`（可粘贴到文件资源管理器地址栏） |
+| macOS | `~/Library/Application Support/WeiW Reader Standalone/` |
+
+五页示例使用其中的 `Demo/` 子目录。可用 `--data-dir` 指定独立目录。`preferences.json` 保存偏好与候选项，`prompts/` 保存个人模板，`documents/<文档标识>/` 保存 `history.sqlite3` 和正文副本 `latest.html`。两台电脑不会自动同步历史或偏好。
 
 备份时请先关闭服务，保留源文件和整个数据目录。「导出全部记录」含私人聊天和旧版本，请谨慎分享。**本机 CLI 仍可能把内容发送到远端模型**，包括指令、选区、相关页、最近几轮对话、有效偏好和模板。请勿把登录信息写入模板。
 
@@ -107,7 +133,7 @@ python3 reader.py "/path/to/讲稿.json"
 python3 -m unittest discover -v
 ```
 
-测试使用临时目录、回环 HTTP 服务和模拟模型，不需要登录。用[五页演示](examples/README.md)可另外验证真实 Codex 配置。
+Windows 可运行 `py -3 -m unittest discover -v`。[Windows 自动测试](https://github.com/DBWangWei/weiw-reader/actions/workflows/windows.yml)会在含中文和空格的路径运行两个启动器，检查重复打开、进程锁和模拟问答。测试使用临时目录和本地 HTTP 服务，不需要登录。用[五页演示](examples/README.md)可另外验证真实 Codex 配置。
 
 ## 设计问答
 
