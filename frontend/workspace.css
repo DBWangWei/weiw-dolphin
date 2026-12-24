@@ -28,9 +28,14 @@ a:hover { text-decoration:underline }
 .brand { white-space:nowrap; font-weight:750; font-size:16px; letter-spacing:-.4px; gap:8px }
 .brand svg,.chat-title>svg { width:24px; height:24px; color:var(--teal) }
 #tabs { flex:1; align-self:stretch; overflow:auto hidden; gap:2px; scrollbar-width:thin }
-.file-tab { flex:none; border:0; border-radius:0; border-top:3px solid transparent; padding:0 16px 3px; background:transparent; color:var(--muted); max-width:235px; height:100% }
+.tab-group { display:flex; align-items:center; flex:none; max-width:260px; height:100%; border-top:3px solid transparent; padding:0 7px 3px 0 }
+.tab-group.current { background:var(--card); border-color:var(--teal) }
+.file-tab { min-width:0; border:0; border-radius:0; padding:0 8px 0 14px; background:transparent; color:var(--muted); height:100% }
+.file-tab:focus-visible { outline-offset:-3px }
+.close-tab { flex:none; width:26px; min-height:26px; padding:0; border:0; background:transparent; color:var(--muted); font-size:18px; line-height:1 }
+.close-tab:hover:not(:disabled) { color:var(--red); background:#ffeded }
 .file-tab span,#scope,#saveNote,#dirtyLabel,.meta button,.job-file,#locate { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block }
-.file-tab[aria-current=true] { color:var(--ink); background:var(--card); border-color:var(--teal); font-weight:600 }
+.file-tab[aria-current=true] { color:var(--ink); font-weight:600 }
 .file-tab::before { content:''; display:block; border:1.4px solid currentColor; border-radius:2px; width:9px; height:12px; flex-shrink:0 }
 .file-tab[aria-current=true]::before { color:var(--teal) }
 .file-tab.changed::after { content:''; width:7px; height:7px; border-radius:50%; background:var(--amber); flex:none }
@@ -117,7 +122,8 @@ mark { color:inherit; background:#f8dedb }
 @media (max-width:820px) {
   .mast { height:46px; padding-inline:8px; gap:5px }
   .brand span { display:none }
-  .file-tab { padding-inline:9px; max-width:170px }
+  .tab-group { max-width:180px; padding-right:4px }
+  .file-tab { padding-inline:9px 4px }
   main { grid-template-columns:100%; grid-template-rows:minmax(0,1fr) minmax(270px,44%) }
   aside { border-top:1px solid var(--rule); border-left:none }
   .bar { padding:5px 10px; min-height:43px; gap:4px }

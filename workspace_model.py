@@ -86,6 +86,7 @@ def prepare(
     data = dict(
         instruction=instruction,
         fileName=doc.name,
+        view=view,
         format=doc.format,
         references=refs,
         activePreferences=Preferences.active(settings),

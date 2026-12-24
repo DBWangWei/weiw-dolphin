@@ -8,7 +8,7 @@
 
 ## 多文件工作台
 
-在 [Canvas 功能分支](https://github.com/DBWangWei/weiw-reader/tree/feature/canvas-agent-api)中，可以同时打开 Markdown、HTML、TXT 和有文字层的 PDF。右侧共用一栏对话，每次修订只写入一个文件。原有讲稿仍使用下方的[讲稿启动器](#快速启动)。
+在 [Canvas 功能分支](https://github.com/DBWangWei/weiw-reader/tree/feature/canvas-agent-api)中，可以同时打开 Markdown、HTML、TXT 和 PDF。右侧共用一栏对话，每次修订只写入一个文件。原有讲稿仍使用下方的[讲稿启动器](#快速启动)。
 
 1. [下载这个分支的 ZIP](https://github.com/DBWangWei/weiw-reader/archive/refs/heads/feature/canvas-agent-api.zip)，解压整个目录。按[快速启动](#快速启动)安装 Python，模型问答另需本机 Codex。
 2. macOS 双击 [open-workspace.command](open-workspace.command)，Windows 双击 [open-workspace.cmd](open-workspace.cmd)。点「打开文件」可多选，也可继续加文件。默认端口为 `45687`。
@@ -22,9 +22,23 @@
 - **上下文**　有选区时附上附近文字，没选时取屏幕可见部分。点「全文」才以整篇为目标。勾选的其他文件只读。共享对话不会自动把所有聊天记录发送给模型。
 - **确认**　默认「超出选区确认」。也可切到「每次修订确认」或「无需确认」，设置会保留。关闭确认后，文件和范围检查仍会执行。
 - **源码**　Markdown 和 HTML 可在预览、源码两种视图提问。能准确对应源码的选区可修订。手动改源码后按 `⌘S` 或 `Ctrl+S` 保存。「版本历史」可恢复旧版。
-- **PDF**　先在仓库目录用启动工作台的 Python 执行 `python3 -m pip install -r requirements-pdf.txt`，Windows 可用 `py -3 -m pip install -r requirements-pdf.txt`。提取的正文会重新排版为同目录的 `文件名.revised.pdf`，原件保留。此模式不复制图表、原版式或扫描件文字。
+- **关闭文件**　点标签旁的 **×**。未保存的草稿会先提示确认。有任务运行时请等它结束，待确认的修订请先接受或放弃。重开同一文件可以继续查看版本和聊天。
 
-[启动命令、完整示例与限制](docs/canvas.md) · [Canvas 类型定义](frontend/canvas.d.ts) · [文本适配器](frontend/text_canvas.js) · [讲稿适配器](frontend/slide_canvas.js)
+### 阅读和编辑 PDF
+
+先在仓库目录用启动工作台的 Python 执行 `python3 -m pip install -r requirements-pdf.txt`，Windows 可用 `py -3 -m pip install -r requirements-pdf.txt`。打开[两页 PDF 示例](examples/workspace/predictions.pdf)，可翻页、输入页码、缩放和适合宽度。试着选中第一页的「建议优先测量样品 B」，问「结合第二页表格，为什么建议先测 B？」
+
+![工作台使用 PDF.js 展示原始图表，选中结论后在共享对话中追问](docs/assets/pdf-workspace.png)
+
+*工作台实拍，使用虚构数据和模拟回答。原页中的图表由 PDF.js 显示。问答收到提取的文字，包括示例第二页表格中的数字，不会自动收到页面图像。*
+
+在原页直接选取可精确定位的文字即可修订，也可以点「编辑正文」手动修改。首次保存后，同目录会生成 `文件名.revised.pdf`。点「原件对照」可回看原图和版式，点「重排稿」查看修订结果。**原 PDF 不变，重排稿只保留正文。** 纯图像 PDF 可以阅读，暂不做 OCR。
+
+### Agent 可以改动什么
+
+一次修订可以替换一处选区、连同附近上下文一起改，或在勾选「全文」后替换整篇。每次只写一份文件。直接采用回答、手动编辑和恢复旧版本都在本机完成。详见[动作与权限](docs/canvas.md#谁能决定写入范围)。
+
+[启动命令、完整示例与限制](docs/canvas.md) · [Canvas 类型定义](frontend/canvas.d.ts) · [文本适配器](frontend/text_canvas.js) · [PDF 适配器](frontend/pdf_canvas.js) · [讲稿适配器](frontend/slide_canvas.js)
 
 ## 快速启动
 

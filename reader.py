@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import webbrowser
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime as _JournalClock
 from http.cookies import SimpleCookie
@@ -545,6 +546,13 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, bytes):
             body = packed(body).encode()
         self.send_response(status)
+        viewer = hasattr(self.server.reader, "pdf_bytes") and (
+            self.path == "/" or self.path.startswith("/pdfjs/")
+        )
+        scripts = (
+            "'unsafe-inline' 'self' 'wasm-unsafe-eval'" if viewer else "'unsafe-inline'"
+        )
+        extras = "worker-src 'self'; font-src 'self' data: blob:;" if viewer else ""
         for name, value in [
             ("Content-Type", mime),
             ("Cache-Control", "no-store"),
@@ -554,7 +562,7 @@ class Handler(BaseHTTPRequestHandler):
             ("Cross-Origin-Resource-Policy", "same-origin"),
             (
                 "Content-Security-Policy",
-                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                f"default-src 'none'; script-src {scripts}; {extras} style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
             ),
             ("Content-Length", str(len(body))),
         ]:
@@ -618,6 +626,31 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"id": self.server.identity})
         if self.path.startswith("/start/") and self.enter():
             return
+        if hasattr(r, "pdf_bytes") and self.path.startswith("/pdfjs/"):
+            if not self.authorized():
+                return self.reply(403, {})
+            name = self.path.removeprefix("/pdfjs/")
+            # Look up a member by its exact archive name. Never extract to disk.
+            try:
+                with zipfile.ZipFile(ROOT / "frontend/pdfjs.zip") as assets:
+                    data = assets.read(name)
+            except (OSError, KeyError, zipfile.BadZipFile):
+                return self.reply(404, {})
+            mime = {
+                ".mjs": "text/javascript",
+                ".js": "text/javascript",
+                ".wasm": "application/wasm",
+            }
+            return self.reply(
+                200, data, mime.get(Path(name).suffix, "application/octet-stream")
+            )
+        if hasattr(r, "pdf_bytes") and self.path.startswith("/pdf/"):
+            if not self.authorized() or not self.has_token():
+                return self.reply(403, {})
+            try:
+                return self.reply(200, r.pdf_bytes(self.path), "application/pdf")
+            except ReaderError as exc:
+                return self.reply(409, {"error": str(exc)})
         if self.path.startswith("/updates?since="):
             # A new document on this port replaces the cookie in every tab.
             # Require the original page token before returning any document data.

@@ -15,7 +15,7 @@ from pathlib import Path
 from document import atomic_write
 from errors import ReaderError
 from file_lock import acquire_lock
-from pdf_reflow import extract_pdf, reflow_pdf
+from pdf_reflow import extract_pages, page_spans, reflow_pdf
 
 FORMATS = {
     ".md": "markdown",
@@ -166,6 +166,7 @@ class StoredFile:
                     "SELECT * FROM versions ORDER BY version DESC LIMIT 1"
                 ).fetchone()
             self._number = 0
+            self.pdf_spans = []
             self.output = self.path
             self._output_hash = self._source_hash
             if self.format == "pdf":
@@ -178,18 +179,25 @@ class StoredFile:
                     while os.path.lexists(self.output):
                         self._number += 1
                         self.output = self._pdf_path(self._number)
-                elif (
-                    not self.output.exists()
-                    or _digest(_read(self.output)) != self._output_hash
-                ):
-                    raise ReaderError(
-                        "已重排的 PDF 在外部被移动或修改。请恢复该副本或另行打开。"
-                    )
+                    pages = extract_pages(source)
+                else:
+                    saved = _read(self.output) if self.output.exists() else None
+                    if not saved or _digest(saved) != self._output_hash:
+                        raise ReaderError(
+                            "已重排的 PDF 在外部被移动或修改。请恢复该副本或另行打开。"
+                        )
+                    pages = extract_pages(saved)
             if last and last["source_hash"] == self._source_hash:
                 self.version = last["version"]
                 self.text = last["text"]
+                if self.format == "pdf":
+                    self.pdf_spans = page_spans(self.text, pages)
                 return
-            self.text = extract_pdf(source) if self.format == "pdf" else _decode(source)
+            if self.format == "pdf":
+                self.text = "\n\n".join(pages)
+                self.pdf_spans = page_spans(self.text, pages)
+            else:
+                self.text = _decode(source)
             self.version = last["version"] + 1 if last else 0
             self._record(
                 db,
@@ -279,6 +287,24 @@ class StoredFile:
             raise ReaderError(_CONFLICT)
         return current
 
+    @property
+    def pdf_revised(self):
+        return self.format == "pdf" and self._output_hash is not None
+
+    def pdf_bytes(self, original):
+        """Only serve verified bytes from an already opened PDF, never a client path."""
+        if self.format != "pdf" or self._lease is None:
+            raise ReaderError("请先打开 PDF。")
+        try:
+            if original:
+                data = _read(self.path)
+                if _digest(data) != self._source_hash:
+                    raise ReaderError(_CONFLICT)
+                return data
+            return self._check_disk()
+        except OSError as exc:
+            raise ReaderError("无法读取 PDF，请重新打开文件。") from exc
+
     def _swap(self, encoded):
         mode = None
         if self._output_hash is not None:
@@ -313,14 +339,17 @@ class StoredFile:
             raise ReaderError("当前版本已改变，请重新核对后再保存。")
         if not isinstance(text, str) or "\0" in text or not isinstance(kind, str):
             raise ReaderError("无效的修改内容。")
+        if self.format == "pdf" and not self.text.strip():
+            raise ReaderError("此 PDF 没有可提取的文字，仅可阅读。")
         text = _normalized(text)
         _check_span(span, self.text, text)
         try:
             previous = self._check_disk()
             if text == self.text:
                 return self.version
+            spans = []
             encoded = (
-                reflow_pdf(text)
+                reflow_pdf(text, spans=spans)
                 if self.format == "pdf"
                 else _encode(text, previous, span)
             )
@@ -351,6 +380,7 @@ class StoredFile:
                     "已写入文件，但未能确认历史版本。请重新打开以恢复。"
                 ) from exc
             self._source_hash, self._output_hash = source_hash, output_hash
+            self.pdf_spans = spans
             self.version, self.text = version, text
             return version
         except (OSError, UnicodeError) as exc:

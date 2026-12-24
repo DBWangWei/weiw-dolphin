@@ -15,7 +15,7 @@ from reader import Handler, ReaderServer
 from workspace import Workspace
 
 
-class WorkspaceTests(unittest.TestCase):
+class WorkspaceBrowserCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         pw = sync_playwright().start()
@@ -83,6 +83,70 @@ class WorkspaceTests(unittest.TestCase):
             expect(self.page.locator("#canvas")).to_contain_text("参考值")
         self.page.locator(".file-tab").first.click()
 
+
+class WorkspaceTests(WorkspaceBrowserCase):
+    def test_close_active_and_last_tab_reopens_with_history(self):
+        p = self.page
+        self.another()
+        self.select("ABC")
+        p.fill("#query", "为什么？")
+        p.click("#submitChat")
+        expect(p.locator(".reply")).to_have_count(1)
+        p.get_by_role("button", name="关闭 报告.md").click()
+        expect(p.locator("#canvas")).to_contain_text("参考值")
+        expect(p.locator(".reply")).to_have_count(0)
+        expect(p.locator(".file-tab")).to_have_count(1)
+        p.get_by_role("button", name="关闭 资料页.html").click()
+        expect(p.locator("#firstOpen")).to_be_visible()
+        expect(p.locator("#canvas > *")).to_have_count(0)
+        expect(p.locator("#query")).to_be_disabled()
+        with patch("workspace.choose_files", return_value=[self.a]):
+            p.click("#firstOpen")
+            expect(p.locator("#canvas")).to_contain_text("ABC")
+        expect(p.locator(".reply")).to_have_count(1)
+
+    def test_close_background_cleans_references_and_confirms_draft(self):
+        p = self.page
+        self.another()
+        self.select("ABC")
+        p.fill("#query", "继续写")
+        p.click("#references summary")
+        p.check("#referenceList input")
+        p.locator(".file-tab").last.click()
+        p.click("#sourceView")
+        p.fill("#canvas textarea", "尚未保存")
+        p.locator(".file-tab").first.click()
+        close = p.get_by_role("button", name="关闭 资料页.html")
+        p.once("dialog", lambda dialog: dialog.dismiss())
+        close.click()
+        expect(p.locator(".file-tab")).to_have_count(2)
+        p.locator(".file-tab").last.click()
+        expect(p.locator("#canvas textarea")).to_have_value("尚未保存")
+        p.locator(".file-tab").first.click()
+        p.once("dialog", lambda dialog: dialog.accept())
+        close.click()
+        expect(p.locator(".file-tab")).to_have_count(1)
+        expect(p.locator("#query")).to_have_value("继续写")
+        expect(p.locator("#quoteText")).to_have_text("ABC")
+        p.click("#submitChat")
+        expect(p.locator(".reply")).to_have_count(1)
+        payload = json.loads(self.model.call_args.args[0].splitlines()[-1])
+        self.assertEqual(payload["references"], [])
+        self.assertEqual(self.b.read_text(encoding="utf-8"), "<p>参考值 32</p>")
+
+    def test_close_in_another_window_preserves_local_draft(self):
+        p = self.page
+        second = self.browser.new_page(storage_state=p.context.storage_state())
+        self.addCleanup(second.close)
+        second.goto(p.url)
+        p.click("#sourceView")
+        p.fill("#canvas textarea", "保留的草稿")
+        second.click(".close-tab")
+        expect(p.locator("#firstOpen")).to_be_visible()
+        with patch("workspace.choose_files", return_value=[self.a]):
+            p.click("#firstOpen")
+            expect(p.locator("#canvas textarea")).to_have_value("保留的草稿")
+
     def test_question_reference_and_edited_answer(self):
         p = self.page
         self.another()
@@ -133,6 +197,8 @@ class WorkspaceTests(unittest.TestCase):
         p.fill("#query", "改成 DEF")
         p.click("#revMode")
         expect(p.locator(".result")).to_contain_text("处理中")
+        p.locator(".close-tab").first.click()
+        expect(p.locator("#alert")).to_contain_text("任务正在处理")
         self.select("ABC")
         p.fill("#query", "为何要改？")
         expect(p.locator("#revMode")).to_be_disabled()
@@ -182,6 +248,9 @@ class WorkspaceTests(unittest.TestCase):
         p.check("#whole")
         p.fill("#query", "Revise: 改标题")
         p.click("#submitChat")
+        expect(p.locator(".reviewChange")).to_be_visible()
+        p.click(".close-tab")
+        expect(p.locator("#alert")).to_contain_text("确认或放弃")
         p.click(".reviewChange")
         expect(p.locator("#after")).to_contain_text("改写后")
         self.assertEqual(self.a.read_text(encoding="utf-8"), self.source)

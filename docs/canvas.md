@@ -1,6 +1,6 @@
 # Canvas 与 Agent 的接口 · v1
 
-[返回首页](../README.md) · [类型定义](../frontend/canvas.d.ts) · [文本视图](../frontend/text_canvas.js) · [讲稿视图](../frontend/slide_canvas.js) · [共享对话](../workspace.py) · [保存与恢复](../file_store.py)
+[返回首页](../README.md) · [类型定义](../frontend/canvas.d.ts) · [文本视图](../frontend/text_canvas.js) · [PDF 视图](../frontend/pdf_canvas.js) · [讲稿视图](../frontend/slide_canvas.js) · [共享对话](../workspace.py) · [保存与恢复](../file_store.py)
 
 设想你在 Markdown 预览里选中链接文字 **ABC**，提问后切到另一个文件。回答里有一句 **DEF GHI**，你想用其中的 **GHI** 修改初始选区。正确结果是第一个文件里的 `[ABC](report.pdf)` 变成 `[GHI](report.pdf)`。链接地址、其他同名文字和第二个文件都应保持原样。
 
@@ -33,6 +33,14 @@ python3 reader.py --workspace examples/workspace/brief.md examples/workspace/evi
 | 接受修改 | 立即创建恢复副本并写回，版本历史可随时恢复。手动输入先留在草稿，按保存键才写入 |
 | PDF 写回 | 提取文字层，重新排版成独立 PDF。原件保留，版面可以改变 |
 
+## 关闭与重新打开
+
+单击标签上的 **×**，工作台会释放文件锁，移除这个标签、对该文件的待发送引用，以及它在共享对话栏里的消息。磁盘上的文件、历史和聊天记录保留。关闭最后一个标签后，仍可点「选择文件」继续工作。
+
+- 关闭前会提示是否放弃未保存的编辑或输入框草稿。任务正在执行或等待确认时不能关闭，先完成、确认或放弃该任务。
+- 文件列表由同一服务的浏览器窗口共享。其他窗口关闭了你在编辑的文件时，当前页面会在内存中暂存你的草稿。在这个页面重开文件可以找回，刷新或关闭页面会丢失未保存的草稿。
+- `close` 请求同时校验稳定的 `documentId`、本次打开编号 `opened` 和版本 `base`，防止延迟到达的请求关闭刚重开的同名文档。
+
 ## 一个文件可以有多个视图
 
 [工作台界面](../frontend/workspace.js)按文档 ID 保存当前视图、滚动位置、引用和草稿。切换标签或视图时先记录位置，解除旧订阅，再创建新视图并尝试定位。后台任务由 [Python 工作台](../workspace.py)持有，界面切换不会重新分派任务。
@@ -41,7 +49,7 @@ python3 reader.py --workspace examples/workspace/brief.md examples/workspace/evi
 
 | 责任 | 代码入口 |
 | --- | --- |
-| 呈现内容、读取文字、选区与导航 | [createTextCanvas](../frontend/text_canvas.js) 和 [讲稿 Canvas](../frontend/slide_canvas.js) |
+| 呈现内容、读取文字、选区与导航 | [createTextCanvas](../frontend/text_canvas.js)、[createPdfCanvas](../frontend/pdf_canvas.js) 和 [讲稿 Canvas](../frontend/slide_canvas.js) |
 | 冻结请求、按文件分配任务、接收和确认结果 | [Workspace.submit / worker / propose / write](../workspace.py) |
 | 验证引用、组装上下文、校验提案、重定位范围 | [capture / prepare / plan / current_span](../workspace_model.py) |
 | 解码、备份、写回、恢复 | [StoredFile](../file_store.py) 和 [PDF 适配器](../pdf_reflow.py) |
@@ -92,10 +100,20 @@ const selection = {
 | 现有讲稿 | 段落 ID 和页码标签 | 有序段落区间，提交时由 Python 从相应版本重读原文。保留既有同页相邻段落衔接规则 |
 | Markdown | 源码位置和行号 | 预览的单个文本片段可改，链接标签与链接地址独立。跨格式或多段修订可切到源码视图 |
 | HTML | 源码位置和行号 | 预览仅构建有限的结构标签，不加载原页资源或执行脚本。可改的文本按字面转义。跨标签、解码后的实体等选区只可提问 |
-| PDF | 提取正文中的位置和行号 | 对文字层选取和修订。源码视图显示提取的正文，没有原页图像或坐标 |
+| PDF | 页码、页内滚动位置与可验证的正文偏移 | PDF.js 显示原件或重排稿，文字层支持引用。可精确映射到当前正文时开放修订 |
 | TXT | 文字偏移和行号 | 直接替换 UTF-8 文字 |
 
 文件视图使用同一套 Unicode 码点偏移，范围 `[start, end)`，换行在内存中统一为 LF。浏览器把选区转成 `{start, end, text}`，服务端校验基础版本和原文是否完全相同。原文仅可引用时只有 `text`，可另附只读的上下文。定位标签或文字相同不代表指向同一份文件。
+
+## PDF 原件、阅读视图和编辑正文
+
+打开[两页示例](../examples/workspace/predictions.pdf)。第一页的图在阅读视图里保持原样。第二页表格的数字来自文字层，可选取并提问。
+
+- **阅读**　[PDF.js](https://mozilla.github.io/pdf.js/examples/) 在浏览器的 `<canvas>` 上绘制可见页和附近的页面。透明的 HTML 文字层贴在图像上，处理选区和高亮。页码框、上下翻页、缩放和适合宽度由工作台提供。页面不会转换成可任意编辑的 HTML。
+- **定位**　[PyMuPDF](../pdf_reflow.py) 在本机提取文字并计算每页对应的正文区间。[PDF 视图](../frontend/pdf_canvas.js) 逐页核对字符和顺序，忽略排版空白与换行。比如两页都出现 ABC，只能在选中的那一页换算偏移。不能逐字核对或跨页时仅保留引用。可切到「编辑正文」重新选取。纯图像 PDF 仅供浏览。
+- **修订**　「编辑正文」里的文字与版本历史相对应。PDF 原始字节始终保留。接受修订后用正文重新排版，主视图显示「重排稿」。「原件对照」展示未改动的页面，选区和可见内容可供提问，不能当作新稿的写入目标。
+- **传输**　本机读取 PDF 时，服务核对登录 Cookie、页面令牌、文档 ID、本次打开编号、版本和磁盘摘要。Agent 接收文字，不接收 PDF 二进制文件或图表像素。可见范围以和视口相交的 PDF 文字片段为单位。
+- **离线资源**　仓库内的 [pdfjs.zip](../frontend/pdfjs.zip) 打包了 Mozilla `pdfjs-dist` 6.5.438 的阅读模块、Worker、字体、CMap 与图像解码资源。保留 Apache 2.0 及各资源的许可文件。无需 npm、外部 CDN 或在线转换服务。维护者可用 [vendor_pdfjs.py](../scripts/vendor_pdfjs.py) 从校验过的 npm 源包重建。渲染原页不调用模型。
 
 ## 模型能读到什么
 
@@ -110,6 +128,12 @@ const selection = {
 问题和修订交给最多四个后台线程，通过[本机 Codex CLI](../codex_client.py)各自调用模型。浏览器通过 `GET /updates?since=…` 接收状态。模型可以远程推理。工作台的确认菜单只控制文档写入，不授予 Codex 执行命令或访问其他路径的权限。
 
 ## 谁能决定写入范围
+
+**Agent 对 Canvas 只有一种内容修改操作，即提交一段替换文本。** `selection`、`nearby` 和 `document` 决定替换的范围。模型也可返回空的 `edits` 数组，只解释原因。一次最多一项替换。[服务端](../workspace_model.py)检查目标，再按[确认策略](../workspace.py)决定是否等待用户核对。
+
+- 改写 ABC 为 DEF，返回 `DEF`。删除选区，返回空字符串。在 ABC 后补一句，返回包含原文和新增句子的完整替换稿。没有独立的光标插入、跨文件移动、任意坐标写入或多处批量编辑操作。
+- `send` 发起问答或修订。`replace` 用用户选定或编辑过的回答直接替换初始选区。`edit` 保存手动编辑。`restore` 恢复历史版本。后三种都无需再次调用模型。
+- `confirm` 和 `discard` 处理待确认提案。打开、关闭、改确认设置、选择版本和写磁盘都由用户及本机工作台控制。模型没有这些操作的调用权限。
 
 点击「修订」会补上 `Revise:` 并提交。服务端按请求生成 `allowed`，模型只能返回其中一个目标和替换内容，或者不给出修改。举例来说，选中 Markdown 链接里的 ABC 后，下面的建议只会替换三个字符。
 
@@ -141,7 +165,7 @@ Markdown 写回 Markdown，TXT 和 PDF 写回文字。HTML 预览内局部替换
 - 使用[默认数据目录](../README.md#数据与备份)或启动时指定的 `--data-dir`。`workspace.sqlite3` 保存对话和确认设置。每份文件使用规范路径生成稳定 ID，单独在 `files/<ID>/history.sqlite3` 记录各版本正文、改动范围和磁盘摘要。移动或重命名会建立新身份。
 - 保存前核对磁盘内容，将上个版本的原始字节存到 `files/<ID>/backups/`，再登记待写版本、用同目录临时文件替换目标、确认 SQLite 保存点。发现外部变化时停止覆盖。请先复制草稿，重启服务后再开文件。若写入时进程中断，重开会核对摘要，无法确认的待写正文会留在 `unsaved-*.txt`。
 - 可从「版本历史」选择旧版，恢复会创建新版本并自动保存。只支持普通文件，文本要求 UTF-8，保留原有 BOM 和换行习惯。手动源码保存上限为 200 万字符。符号链接、硬链接和只读目标不支持写入。
-- PDF 需安装[可选依赖](../requirements-pdf.txt)。首次写入生成同目录的 `名称.revised.pdf`，遇到同名文件自动换用 `名称.revised-2.pdf` 等。后续接受修订时更新这份副本。请从原始 PDF 重开以延续历史。仅处理文字层，抽取顺序可能受多栏布局影响。暂不支持 OCR、保留图表和原版式。
+- PDF 需安装[可选依赖](../requirements-pdf.txt)。首次写入生成同目录的 `名称.revised.pdf`，遇到同名文件自动换用 `名称.revised-2.pdf` 等。后续接受修订时更新这份副本。请从原始 PDF 重开以延续历史。仅处理文字层，抽取顺序可能受多栏布局影响。原件的图表和原版式仍可查看，重排稿不保留它们。暂不支持 OCR。
 - 原讲稿 JSON 和带 `readerBlocks` 的旧版 HTML 单独启动时沿用[讲稿模式](architecture.md)，使用原有历史库和 HTML 快照。用 `--workspace` 打开 HTML 会把它当普通源文件直接写回，请留意区别。
 
 ## 验证
@@ -150,7 +174,7 @@ Markdown 写回 Markdown，TXT 和 PDF 写回文字。HTML 预览内局部替换
 python3 -m pip install -r requirements-pdf.txt playwright==1.58.0
 python3 -m playwright install chromium
 python3 -m unittest discover -v
-python3 -m unittest tests.canvas_browser tests.text_canvas_browser tests.workspace_browser -v
+python3 -m unittest tests.canvas_browser tests.text_canvas_browser tests.workspace_browser tests.pdf_browser -v
 ```
 
-[后台测试](../tests/test_workspace.py)、[文件保存测试](../tests/test_file_store.py)、[文本视图测试](../tests/text_canvas_browser.py)和[浏览器联调](../tests/workspace_browser.py)使用临时文件与模拟回答。Windows 可将 `python3` 换成 `py -3`。日常运行工作台无需安装 Playwright 或 TypeScript。
+[后台测试](../tests/test_workspace.py)、[文件保存测试](../tests/test_file_store.py)、[文本视图测试](../tests/text_canvas_browser.py)、[PDF 视图测试](../tests/pdf_browser.py)和[浏览器联调](../tests/workspace_browser.py)使用临时文件与模拟回答。Windows 可将 `python3` 换成 `py -3`。日常运行工作台无需安装 Playwright 或 TypeScript。

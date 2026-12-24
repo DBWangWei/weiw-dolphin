@@ -16,6 +16,7 @@
   $('bootstrap').remove();
   const { token, ...initial } = boot;
   const tabs = new Map(), cards = new Map(), pending = new Map();
+  const recovered = new Map(); // Unsaved drafts if another browser closes a file.
   let state = initial, current = state.documents[0]?.documentId, canvas, unsubscribe;
   let answer, review, stopped = false;
   const query = $('query');
@@ -37,10 +38,11 @@
   function update(next) {
     if (!next.documents || next.serial <= state.serial) return;
     const previous = doc();
+    const index = state.documents.indexOf(previous);
     state = next;
     for (const j of [...state.jobs, ...state.chat]) pending.delete(j.id);
     setupTabs();
-    if (!doc()) current = state.documents[0]?.documentId;
+    if (!doc()) current = (state.documents[Math.max(0, index)] || state.documents.at(-1))?.documentId;
     // A repeated phrase at the old offsets could point to a different passage.
     // The service rebases answer references. Local selections are version-bound.
     for (const d of state.documents) {
@@ -50,13 +52,19 @@
         notice(d.name + ' 已更新，请重新选择原文。');
       }
     }
-    if (doc()?.version !== previous?.version && !hasDraft()) {
-      if (canvas && previous?.documentId === current) tab().location = canvas.getLocation();
+    if (doc()?.opened !== previous?.opened) {
+      query.value = tab()?.input ?? '';
+      $('references').open = false;
+      mount();
+      tab()?.group.scrollIntoView({ block:'nearest', inline:'nearest' });
+    } else if (doc()?.version !== previous?.version && !hasDraft()) {
+      if (canvas) tab().location = canvas.getLocation();
       mount();
     }
     refresh();
   }
   async function post(body) {
+    if (body.documentId) body.opened ??= tab(body.documentId)?.opened;
     const response = await fetch('/action', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Reader': token },
       body: JSON.stringify(body),
@@ -100,33 +108,80 @@
 
   // Each document keeps its input, range, view position and unsaved source separately.
   function setupTabs() {
+    for (const [id, t] of tabs) {
+      if (doc(id)?.opened === t.opened) continue;
+      if (!t.closing && (t.draft || t.input.trim())) {
+        // A close in a different window must not silently discard our changes.
+        recovered.set(id, { draft:t.draft, input:t.input, view:t.view });
+        notice(t.el.title + ' 已在其他窗口关闭。在此重新打开文件可找回草稿。');
+      }
+      if (answer?.documentId === id) {
+        $('answerDialog').close();
+        answer = null;
+      }
+      if ($('historyDialog').dataset.documentId === id) $('historyDialog').close();
+      for (const [key, j] of pending) if (j.documentId === id) pending.delete(key);
+      for (const other of tabs.values()) other.refs.delete(id);
+      t.group.remove();
+      tabs.delete(id);
+    }
     for (const d of state.documents) {
       const id = d.documentId;
-      if (tabs.has(id)) {
-        const { el } = tab(id);
-        el.title = el.firstChild.textContent = d.name;
-        continue;
+      if (!tabs.has(id)) {
+        const group = node('div', 'tab-group');
+        const el = button('', 'file-tab', () => activate(id));
+        el.append(node('span'));
+        const close = button('×', 'close-tab', () => closeTab(id));
+        group.append(el, close);
+        $('tabs').append(group);
+        tabs.set(id, { el, group, close, opened:d.opened, view:'preview', input:'', whole:false,
+          refs:new Set(), ...recovered.get(id) });
+        recovered.delete(id);
       }
-      const el = button('', 'file-tab', () => activate(id));
-      el.title = d.name;
-      el.append(node('span', '', d.name));
-      $('tabs').append(el);
-      tabs.set(id, { el, view: 'preview', input: '', whole: false, refs: new Set() });
+      const { el, close } = tab(id);
+      el.title = el.firstChild.textContent = d.name;
+      close.title = '关闭 ' + d.name;
+      close.setAttribute('aria-label', close.title);
     }
+  }
+  async function closeTab(id) {
+    const d = doc(id), t = tab(id);
+    if (!d || t.closing) return;
+    if (t.saving) return notice('请等待保存完成后再关闭。');
+    const active = jobs().find(j => j.documentId === id && isBusy(j));
+    if (active) return notice(active.status === 'preview'
+      ? '请先确认或放弃待处理的修订，再关闭文件。'
+      : '该文件有任务正在处理，请等待完成后再关闭。');
+    if ((t.draft || t.input.trim()) && !confirm('关闭「' + d.name + '」并放弃未保存的草稿？')) return;
+    const focused = document.activeElement === t.close;
+    t.closing = true;
+    controls();
+    await action({ action:'close', documentId:id, base:d.version, opened:d.opened });
+    t.closing = false;
+    controls();
+    if (focused && document.activeElement === document.body) (tab()?.el || $('firstOpen')).focus();
   }
   function mount() {
     unsubscribe?.();
+    unsubscribe = null;
     canvas?.dispose();
     $('canvas').replaceChildren();
     canvas = null;
     const d = doc(), t = tab();
     if (!d) return;
     const display = t.draft ? { ...d, text: t.draft.text, version: t.draft.base } : d;
-    canvas = createTextCanvas($('canvas'), display, t.view, (text) => {
-      t.draft = !t.saving && text === doc().text ? null : { base: t.draft?.base ?? d.version, text };
-      t.quote = null;
-      controls();
-    });
+    const pdf = d.format === 'pdf';
+    if (pdf && t.view === 'original' && !d.pdfRevised) t.view = 'preview';
+    if (pdf && t.view !== 'source') {
+      canvas = createPdfCanvas($('canvas'), d, token, t.view === 'original', t.pdfSettings ??= {});
+    } else {
+      canvas = createTextCanvas($('canvas'), display, t.view, (text) => {
+        t.draft = !t.saving && text === doc().text ? null : { base: t.draft?.base ?? d.version, text };
+        t.quote = null;
+        controls();
+      });
+      if (pdf) $('canvas').querySelector('textarea').classList.add('pdf-editor');
+    }
     unsubscribe = canvas.onSelectionChange(() => {
       const selected = canvas.getSelection();
       if (!selected?.text.trim() || hasDraft() || document.querySelector('dialog[open]')) return;
@@ -134,7 +189,11 @@
       t.whole = false;
       controls();
     });
-    if (t.location) canvas.reveal({ ...t.location, ref: canvas.ref });
+    if (t.location) {
+      const loc = { ...t.location, ref: canvas.ref };
+      if (loc.ref.version !== t.location.ref.version) delete loc.pdfPage;
+      canvas.reveal(loc);
+    }
   }
   function activate(id, view) {
     if (!doc(id)) return;
@@ -143,14 +202,18 @@
     const t = tab();
     if (view && view !== t.view) {
       t.view = view;
-      if (!t.quote?.answerId) t.quote = null;
+      if (view === 'original') {
+        t.whole = false;
+        t.quote = null;
+      } else if (!t.quote?.answerId) t.quote = null;
     }
     $('references').open = false;
     query.value = t.input;
     mount();
     refresh();
-    t.el.scrollIntoView({ block:'nearest', inline:'nearest' });
+    t.group.scrollIntoView({ block:'nearest', inline:'nearest' });
   }
+  $('originalView').onclick = () => activate(current, 'original');
   $('previewView').onclick = () => activate(current, 'preview');
   $('sourceView').onclick = () => activate(current, 'source');
   $('openFile').onclick = async () => {
@@ -159,7 +222,7 @@
     const next = await action({ action: 'open' }, $('openFile'));
     $('firstOpen').disabled = false;
     const added = next?.documents.find(d => !known.has(d.documentId));
-    if (added) activate(added.documentId);
+    if (added && current !== added.documentId) activate(added.documentId);
   };
   $('firstOpen').onclick = () => $('openFile').click();
   $('saveSource').onclick = async () => {
@@ -168,7 +231,7 @@
     t.saving = true;
     const next = await action({ action: 'edit', documentId: id, ...draft });
     t.saving = false;
-    if (next && doc(id).text === draft.text) {
+    if (next && tab(id) === t && doc(id).text === draft.text) {
       // Typing can continue even while the previous draft is being saved.
       if (t.draft === draft) t.draft = null;
       else if (t.draft) t.draft.base = doc(id).version;
@@ -201,7 +264,7 @@
     }
   });
   window.addEventListener('beforeunload', (e) => {
-    if ([...tabs.values()].some(t => t.draft)) {
+    if (recovered.size || [...tabs.values()].some(t => t.draft)) {
       e.preventDefault();
       e.returnValue = '';
     }
@@ -230,24 +293,34 @@
     const d = doc(), t = tab(), q = t?.quote;
     for (const [id, item] of tabs) {
       item.el.setAttribute('aria-current', String(current === id));
+      item.group.classList.toggle('current', current === id);
+      item.close.disabled = !!item.closing;
       item.el.classList.toggle('changed', !!item.draft);
     }
     $('policy').value = state.policy;
     $('docTools').hidden = $('canvas').hidden = $('fileStatus').hidden = !d;
     $('noFile').hidden = !!d;
-    $('query').disabled = !d;
-    $('whole').disabled = !d || !!q?.answerId;
+    const imageOnly = d?.format === 'pdf' && !d.text.trim();
+    $('query').disabled = !d || !!t?.closing || imageOnly;
+    $('canvas').inert = $('docTools').inert = !!t?.closing;
+    $('whole').disabled = !d || imageOnly || !!q?.answerId || t?.view === 'original';
     $('whole').checked = !!t?.whole;
     $('references').hidden = state.documents.length < 2;
     $('quote').hidden = !q;
     const range = targetFor(q);
     if (d) {
       document.title = d.name + ' · WeiW Reader';
+      const pdf = d.format === 'pdf';
+      $('originalView').hidden = !d.pdfRevised;
+      $('originalView').setAttribute('aria-pressed', String(t.view === 'original'));
+      $('previewView').textContent = pdf ? (d.pdfRevised ? '重排稿' : 'PDF 原件') : '预览';
+      $('sourceView').hidden = imageOnly;
+      $('sourceView').textContent = pdf ? '编辑正文' : '源码';
       $('previewView').setAttribute('aria-pressed', String(t.view === 'preview'));
       $('sourceView').setAttribute('aria-pressed', String(t.view === 'source'));
       $('version').textContent = 'v' + d.version;
-      $('fileKind').textContent = d.format === 'pdf' ? 'PDF · 提取正文' : d.format.toUpperCase();
-      $('saveNote').textContent = d.format === 'pdf' ? '重排另存 · ' + d.output : '修订自动写回 · 保留恢复副本';
+      $('fileKind').textContent = pdf ? (t.view === 'original' ? 'PDF · 原件只读' : t.view === 'source' ? 'PDF · 提取正文' : 'PDF.js') : d.format.toUpperCase();
+      $('saveNote').textContent = imageOnly ? '没有文字层 · 仅可阅读' : pdf ? (t.draft ? '预览显示已保存的版本' : '重排另存 · ' + d.output) : '修订自动写回 · 保留恢复副本';
       $('saveNote').title = $('saveNote').textContent;
       $('saveSource').hidden = $('discardDraft').hidden = !t.draft;
       const conflict = t.draft && t.draft.base !== d.version;
@@ -264,10 +337,13 @@
         $('quoteText').textContent = q.text;
       }
       canvas?.highlight?.(range, locked(current));
-    } else $('scope').textContent = '尚未打开文件';
+    } else {
+      document.title = 'WeiW Reader · 文件工作台';
+      $('scope').textContent = '尚未打开文件';
+    }
     const isRevision = query.value.trimStart().startsWith('Revise:');
     const issue = revisionIssue(current, t?.whole ? { whole: true } : range);
-    const canSend = !!d && !hasDraft() && !!query.value.trim().replace(/^Revise:/, '').trim();
+    const canSend = !!d && !imageOnly && !t.closing && !hasDraft() && !!query.value.trim().replace(/^Revise:/, '').trim();
     $('submitChat').firstChild.nodeValue = isRevision ? '修订 ' : '提问 ';
     $('submitChat').disabled = !canSend || (isRevision && !!issue);
     $('revMode').disabled = !canSend || !!issue;
@@ -275,6 +351,7 @@
     $('useAnswer').hidden = !q?.answerId;
     $('useAnswer').disabled = !!issue;
     $('hint').textContent = !d ? '打开文件后即可开始对话。' :
+      imageOnly ? '这份 PDF 没有文字层，无法引用或修订。' :
       hasDraft() ? '请先保存或放弃当前文件的草稿。' :
       issue && (q || isRevision) ? issue :
       t.whole ? '已选择全文。修订将以整个文件为目标。' :
@@ -289,6 +366,7 @@
       const t = tab(), label = node('label'), box = node('input');
       box.type = 'checkbox';
       box.value = other.documentId;
+      box.disabled = other.format === 'pdf' && !other.text.trim();
       box.checked = t.refs.has(box.value);
       box.onchange = () => {
         if (box.checked) t.refs.add(box.value);
@@ -329,7 +407,9 @@
     $('chatScroll').scrollTop = $('chatScroll').scrollHeight;
   }
   function cite(job, text) {
-    if (current !== job.documentId) activate(job.documentId);
+    if (current !== job.documentId || tab()?.view === 'original') {
+      activate(job.documentId, tab(job.documentId).view === 'original' ? 'preview' : undefined);
+    }
     tab().quote = { answerId: job.id, text };
     tab().whole = false;
     controls();
@@ -348,7 +428,7 @@
     const d = doc(j.documentId);
     const kind = { question:'提问', revision:'修订', replace:'替换' };
     meta.append(button(d.name, 'job-file', () => {
-      activate(j.documentId);
+      activate(j.documentId, tab(j.documentId).view === 'original' ? 'preview' : undefined);
       const target = byId(j.id)?.target;
       if (target && !hasDraft()) canvas.reveal({ref:canvas.ref, anchor:target.start});
     }), kind[j.kind], node('time','',stamp(j.time)));
@@ -423,7 +503,7 @@
   }
   async function send(forceRevision) {
     const id = current, t = tab(), d = doc();
-    if (!d || hasDraft()) return;
+    if (!d || t.closing || hasDraft()) return;
     const q = t.quote;
     if (q && !q.answerId && (q.ref.documentId !== id || q.ref.version !== d.version)) {
       t.quote = null;
@@ -436,7 +516,9 @@
     const target = t.whole ? {start:0, end:Array.from(d.text).length, whole:true} : targetFor(q);
     if (revise && revisionIssue(id, target)) return notice(revisionIssue(id, target));
     if (!(revise ? message.slice(7) : message).trim()) return;
-    const refs = [...t.refs].map(documentId => ({documentId, version:doc(documentId).version}));
+    const refs = [...t.refs].map(documentId => ({
+      documentId, version:doc(documentId).version, opened:doc(documentId).opened,
+    }));
     if (refs.some(r => hasDraft(r.documentId))) return notice('引用文件有草稿，请先保存。');
     const body = {
       action:'send', documentId:id, job:crypto.randomUUID(), base:d.version, message,
@@ -447,11 +529,15 @@
       body.answerQuote = q.text;
     } else if (q) body.selection = { ...q.range?.anchor, text:q.text, surroundings:q.surroundings };
     else if (!t.whole) {
-      const visible = await canvas.read('visible','text');
+      const view = canvas, input = query.value;
+      let visible;
+      try { visible = await view.read('visible','text'); }
+      catch { if (canvas === view) notice('本页无法读取，请切换视图重试。'); return; }
+      if (canvas !== view || current !== id || doc()?.version !== body.base || t.quote || t.whole || query.value !== input) return;
       if (!visible.text.trim()) return notice('请先选中要讨论的正文。');
-      if (current !== id || doc().version !== body.base) return;
       body.visible = visible.text;
     }
+    if (tab(id) !== t || t.closing || refs.some(r => doc(r.documentId)?.opened !== r.opened)) return;
     const restore = { input:t.input, quote:q, whole:t.whole, refs:t.refs };
     pending.set(body.job, {id:body.job, time:new Date().toISOString(), documentId:id, instruction:message,
       status:'queued', kind:revise ? 'revision':'question', target, quote:q?.text, refs:refs.map(r => doc(r.documentId).name)});
@@ -462,7 +548,8 @@
     scrollChat();
     const accepted = await action(body);
     pending.delete(body.job);
-    if (!accepted && !t.input && !t.quote && !t.whole && !t.refs.size) {
+    if (!accepted && tab(id) === t && !t.input && !t.quote && !t.whole && !t.refs.size) {
+      for (const r of refs) if (doc(r.documentId)?.opened !== r.opened) restore.refs.delete(r.documentId);
       if (hasDraft(id) || (q?.ref && q.ref.version !== doc(id).version)) restore.quote = null;
       Object.assign(t,restore);
       if (current === id) query.value = t.input;
@@ -495,7 +582,7 @@
     const next = await action({action:'replace', job:crypto.randomUUID(), answerId:j.id,
       documentId:j.documentId, text}, $('applyAnswer'));
     if ($('answerDialog').open) $('answerDialog').close();
-    if (next && tab(j.documentId).quote?.answerId === j.id) tab(j.documentId).quote = null;
+    if (next && tab(j.documentId)?.quote?.answerId === j.id) tab(j.documentId).quote = null;
     controls();
   };
 
@@ -523,6 +610,7 @@
   }
   $('history').onclick = () => {
     const d = doc(), list = $('versionHistory');
+    $('historyDialog').dataset.documentId = d.documentId;
     $('historyName').textContent = d.name + ' · 恢复后会生成新版本并自动保存。';
     list.replaceChildren();
     const labels = {initial:'打开文件',edit:'手动编辑',revision:'AI 修订',replace:'回答替换',restore:'恢复'};

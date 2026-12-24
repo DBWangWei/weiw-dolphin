@@ -22,7 +22,7 @@ def _library():
     return pymupdf
 
 
-def extract_pdf(data):
+def extract_pages(data):
     with _pdf_lock:
         pdf = _library()
         try:
@@ -34,9 +34,35 @@ def extract_pdf(data):
             raise
         except Exception as exc:
             raise ReaderError("无法读取 PDF，请检查文件是否完整。") from exc
-    if not any(pages):
-        raise ReaderError("这份 PDF 没有可提取的文字。请先进行 OCR。")
-    return "\n\n".join(pages)
+    if not pages:
+        raise ReaderError("PDF 中没有页面。")
+    return pages
+
+
+def extract_pdf(data):
+    return "\n\n".join(extract_pages(data))
+
+
+def page_spans(text, pages):
+    """Anchor pages to the canonical text even when reflow adds line breaks.
+
+    Fail closed on reordered text or substituted glyphs. PDF.js independently
+    verifies the rendered text against each range before enabling revisions.
+    """
+    spans = []
+    source = re.finditer(r"[^\s\u200b]", text)
+    end = 0
+    for page in pages:
+        start = None
+        for char in re.sub(r"[\s\u200b]", "", page):
+            match = next(source, None)
+            if not match or match.group() != char:
+                return []
+            if start is None:
+                start = match.start()
+            end = match.end()
+        spans.append([start if start is not None else end, end])
+    return spans if next(source, None) is None else []
 
 
 def _characters(text):
@@ -44,7 +70,7 @@ def _characters(text):
     return "".join(unicodedata.normalize("NFKC", text).split()).replace("\u200b", "")
 
 
-def reflow_pdf(text):
+def reflow_pdf(text, *, spans=None):
     """Treat even HTML-like passages as inert text. Never reuse the source PDF."""
     if not text.strip():
         raise ReaderError("请保留一些 PDF 正文。")
@@ -76,11 +102,14 @@ def reflow_pdf(text):
                 writer.close()
             result = output.getvalue()
             with pdf.open(stream=result, filetype="pdf") as check:
-                rendered = "".join(page.get_text() for page in check)
+                pages = [page.get_text() for page in check]
+                rendered = "".join(pages)
             if _characters(rendered) != _characters(text):
                 raise ReaderError(
                     "PDF 重排后有字符未能正确呈现，未保存。请检查特殊字符。"
                 )
+            if spans is not None:
+                spans.extend(page_spans(text, pages))
             return result
         except ReaderError:
             raise

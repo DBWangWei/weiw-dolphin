@@ -75,6 +75,73 @@ class Files(unittest.TestCase):
             reset = self.w.action(dict(request, rev=updated["rev"], reset=True))
             self.assertEqual(reset, item)
 
+    def test_close_releases_lease_hides_history_and_rejects_stale_handles(self):
+        self.send()
+        doc = self.settle()["documents"][0]
+        request = dict(
+            action="close", documentId=self.first, base=1, opened=doc["opened"]
+        )
+        with self.assertRaises(ReaderError):
+            self.w.action(dict(request, base=0))
+        view = self.w.action(request)
+        self.assertEqual([d["documentId"] for d in view["documents"]], [self.second])
+        self.assertEqual(view["chat"], [])
+        with self.assertRaises(ReaderError):
+            self.send("stale", base=1)
+        # Another process can now acquire this lease and see the persisted state.
+        other = Workspace([self.a], self.home)
+        try:
+            self.assertEqual(other.view()["chat"][0]["id"], "test")
+            self.assertEqual(other.view()["documents"][0]["version"], 1)
+        finally:
+            other.close()
+        with patch("workspace.choose_files", return_value=[self.a]):
+            reopened = self.w.action({"action": "open"})
+        self.assertEqual([j["id"] for j in reopened["chat"]], ["test"])
+        with self.assertRaises(ReaderError):
+            self.w.action(request)
+        with self.assertRaises(ReaderError):
+            self.w.action(dict(request, action="edit", text="stale"))
+        with self.assertRaises(ReaderError):
+            self.send(
+                "stale-reference",
+                message="为何？",
+                documentId=self.second,
+                selection=dict(start=3, end=10, text="private"),
+                refs=[dict(documentId=self.first, opened=doc["opened"], version=1)],
+            )
+        self.assertEqual(self.a.read_text(encoding="utf-8"), "🧪 ABC 与 DEF")
+
+    def test_close_blocks_active_jobs_and_previews_but_removes_error_cards(self):
+        doc = self.w.view()["documents"][0]
+        request = dict(
+            action="close", documentId=self.first, base=0, opened=doc["opened"]
+        )
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+
+        def respond(*args):
+            gate.wait(5)
+            return {"answer": "继续"}
+
+        self.model.side_effect = respond
+        self.send(message="为什么？")
+        with self.assertRaisesRegex(ReaderError, "任务"):
+            self.w.action(request)
+        gate.set()
+        self.settle()
+        self.model.side_effect = None
+        self.w.action({"action": "policy", "policy": "always"})
+        self.send("preview")
+        self.settle()
+        with self.assertRaisesRegex(ReaderError, "确认"):
+            self.w.action(request)
+        self.w.action({"action": "discard", "job": "preview"})
+        self.model.side_effect = ReaderError("模拟错误")
+        self.send("failure")
+        self.assertEqual(self.settle()["jobs"][0]["status"], "error")
+        self.assertEqual(self.w.action(request)["jobs"], [])
+
     def test_whole_permission_is_not_inherited_by_followups(self):
         self.model.return_value = {"answer": "已读原文"}
         self.send(message="请概括", scope="document", selection=None)

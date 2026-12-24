@@ -85,6 +85,7 @@ class Workspace:
         self.picker = threading.Lock()
         self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="workspace")
         self.docs = {}
+        self.opened = {}
         self.chat = {}
         self.jobs = {}
         self.serial = 0
@@ -130,6 +131,7 @@ class Workspace:
             doc.close()
             raise ReaderError("输出文件已在工作台中打开，无法同时编辑。")
         self.docs[doc.doc_id] = doc
+        self.opened[doc.doc_id] = self.serial + 1
         with closing(sqlite3.connect(self.log)) as db:
             for k, body in db.execute(
                 "SELECT id,payload FROM messages WHERE document=?", (doc.doc_id,)
@@ -137,10 +139,33 @@ class Workspace:
                 self.chat[k] = json.loads(body)
         self.serial += 1
 
+    def close_file(self, doc):
+        """Drop the open lease and in-memory cards, retaining all persisted history."""
+        for job in self.jobs.values():
+            if job["documentId"] != doc.doc_id or job["status"] == "error":
+                continue
+            if job["status"] == "preview":
+                raise ReaderError("请先确认或放弃待处理的修订，再关闭文件。")
+            raise ReaderError("该文件有任务正在处理，请等待完成后再关闭。")
+        for items in (self.jobs, self.chat):
+            for key, item in list(items.items()):
+                if item["documentId"] == doc.doc_id:
+                    del items[key]
+        doc.close()
+        del self.docs[doc.doc_id]
+        del self.opened[doc.doc_id]
+
     def get(self, doc_id):
         if not isinstance(doc_id, str) or doc_id not in self.docs:
             raise ReaderError("请先打开目标文档。")
         return self.docs[doc_id]
+
+    def check_opened(self, raw):
+        doc = self.get(raw.get("documentId"))
+        handle = raw.get("opened")
+        if type(handle) is not int or handle != self.opened[doc.doc_id]:
+            raise ReaderError("文件已重新打开，请核对标签页后重试。")
+        return doc
 
     def label(self, doc):
         """Disambiguate identical basenames in local tabs and write confirmations."""
@@ -151,11 +176,31 @@ class Workspace:
                 return str(Path(*parts[-n:]))
         return str(doc.path)
 
+    def pdf_bytes(self, path):
+        match = re.fullmatch(
+            r"/pdf/([0-9a-f]{32})/([0-9]{1,16})/([0-9]{1,16})/(current|original)", path
+        )
+        if not match:
+            raise ReaderError("无效的 PDF 地址。")
+        doc_id, opened, version, mode = match.groups()
+        with self.lock:
+            doc = self.get(doc_id)
+            if self.opened[doc_id] != int(opened):
+                raise ReaderError("文档已重新打开。")
+            self.check_base(doc, int(version))
+            return doc.pdf_bytes(mode == "original")
+
     def document(self, boot):
         values = {
             "BOOT": packed(boot),
-            "STYLES": asset("workspace.css") + "\n" + asset("text_canvas.css"),
-            "SCRIPTS": asset("text_canvas.js") + "\n;\n" + asset("workspace.js"),
+            "STYLES": asset("workspace.css")
+            + "\n"
+            + asset("text_canvas.css")
+            + "\n"
+            + asset("pdf_canvas.css"),
+            "SCRIPTS": "\n;\n".join(
+                asset(p) for p in ("text_canvas.js", "pdf_canvas.js", "workspace.js")
+            ),
         }
         return re.sub(
             r"\{\{([A-Z_]+)\}\}", lambda m: values[m[1]], asset("workspace.html")
@@ -172,11 +217,14 @@ class Workspace:
             documents = [
                 dict(
                     documentId=d.doc_id,
+                    opened=self.opened[d.doc_id],
                     name=self.label(d),
                     format=d.format,
                     version=d.version,
                     text=d.text,
                     output=d.output.name,
+                    pdfSpans=d.pdf_spans,
+                    pdfRevised=d.pdf_revised,
                     history=d.history(),
                 )
                 for d in self.docs.values()
@@ -244,7 +292,12 @@ class Workspace:
         with self.lock:
             if action == "template":
                 return self.templates.edit(raw)
-            if action == "policy":
+            if action == "close" or "opened" in raw:
+                doc = self.check_opened(raw)
+            if action == "close":
+                self.check_base(doc, raw.get("base"))
+                self.close_file(doc)
+            elif action == "policy":
                 value = raw.get("policy")
                 if value not in ("always", "outside", "never"):
                     raise ValueError("policy")
@@ -302,8 +355,14 @@ class Workspace:
         for ref in refs:
             if not isinstance(ref, dict):
                 raise ValueError("reference")
-            other = self.get(ref.get("documentId"))
+            other = (
+                self.check_opened(ref)
+                if "opened" in ref
+                else self.get(ref.get("documentId"))
+            )
             self.check_base(other, ref.get("version"))
+            if other.format == "pdf" and not other.text.strip():
+                raise ReaderError("引用的 PDF 没有文字层，无法提供给模型。")
             if other.doc_id in seen:
                 raise ReaderError("请勿重复引用文件。")
             seen.add(other.doc_id)
@@ -331,8 +390,18 @@ class Workspace:
         revision = direct or instruction.startswith("Revise:")
         if not instruction or (not direct and revision and not instruction[7:].strip()):
             raise ReaderError("请填写问题或修改要求。")
+        if doc.format == "pdf" and not doc.text.strip():
+            raise ReaderError("此 PDF 没有可提取的文字，仅可阅读。")
         view = raw.get("view", "preview")
-        if view not in ("preview", "source"):
+        if view == "original":
+            if (
+                not doc.pdf_revised
+                or revision
+                or raw.get("scope") == "document"
+                or raw.get("answerId")
+            ):
+                raise ReaderError("对照原件时仅可就选区或可见内容提问。")
+        elif view not in ("preview", "source"):
             raise ValueError("view")
         parent = None
         surroundings = None
@@ -366,8 +435,10 @@ class Workspace:
                 raise ReaderError("没有有效的原文选区，请重新选择要替换的文字。")
         else:
             target, quote = capture(doc, raw)
+            if view == "original" and target:
+                raise ReaderError("对照原件不能指定当前正文的坐标。")
             if (
-                view == "preview"
+                view in ("preview", "original")
                 and raw.get("scope") == "selection"
                 and (not target or doc.format == "html")
             ):

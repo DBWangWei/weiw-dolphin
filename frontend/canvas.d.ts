@@ -115,6 +115,7 @@ export interface Workspace {
   readonly policy: ApprovalPolicy;
   setPolicy(policy: ApprovalPolicy): Promise<void>;
   open(): Promise<readonly DocumentSession[]>;
+  close(ref: DocumentRef, opened: number): Promise<void>; // Release this open handle, keep its history.
   submit(request: Request): Promise<void>; // Returns on acceptance, ahead of model completion.
   subscribe(listener: (event: JobEvent) => void): () => void;
   confirm(proposalId: string): Promise<Receipt>; // Persists on acceptance.
