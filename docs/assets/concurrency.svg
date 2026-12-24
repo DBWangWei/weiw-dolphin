@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 520" width="860" height="520" role="img" aria-labelledby="title desc" lang="zh-CN">
+  <title id="title">同一段的两次修订，B 后提交却先写入</title>
+  <desc id="desc">在 v0 的「ABC 与 ABC」中，修订 A 要把第一处改成 DEF，修订 B 要把第二处改成 GHI。两个选区独立，模型并行处理。B 先完成，得到 v1「ABC 与 GHI」。本机服务在 v1 上重新定位 A 的选区。若 A 只改第一处，就写入 v2「DEF 与 GHI」。若 A 还改了第二处，整份提案会被拒绝，保留 v1。</desc>
+  <style>
+    text { font: 17px -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif; fill:#c6ccce }
+    .heading { font-size:20px; font-weight:600; fill:#f4f6f7 }
+    .value { font-family:ui-monospace,"SFMono-Regular",Consolas,"PingFang SC","Microsoft YaHei","Noto Sans SC",monospace; font-size:22px; font-weight:600; fill:#f4f6f7 }
+    .label { font-size:17px; font-weight:600; fill:#e6eaeb }
+    .a { fill:#87b7ff }
+    .b { fill:#51d9b7 }
+    .warn { fill:#f0b967 }
+    .muted { fill:#9da7ab; font-size:16px }
+    path,line { fill:none; stroke-linecap:round; stroke-linejoin:round; stroke-width:1.6 }
+    .link { stroke:#46caa9 }
+    .guide { stroke:#4b5357; stroke-dasharray:4 6; stroke-width:1.2 }
+  </style>
+
+  <rect width="860" height="520" rx="16" fill="#090a0b"/>
+  <!-- Two Gantt bars start against the same revision and finish independently. -->
+  <text x="30" y="44" class="heading">两处选区互不重叠，可以并行修订</text>
+  <text x="724" y="43" class="muted">时间</text>
+  <path d="M767 37h58m-7-6 7 6-7 6" stroke="#9da7ab"/>
+
+  <path d="M126 116V232 M526 186V232 M716 116V232" class="guide"/>
+  <text x="30" y="100" class="heading a">修订 A</text>
+  <rect x="126" y="70" width="590" height="46" rx="8" fill="#111f31" stroke="#385c8e"/>
+  <text x="144" y="100" class="label a">第一处　ABC → DEF</text>
+  <path d="M351 93H696m-7-6 7 6-7 6" stroke="#6da8fd"/>
+  <text x="732" y="100" class="label a">A 后返回</text>
+
+  <text x="30" y="170" class="heading b">修订 B</text>
+  <rect x="236" y="140" width="290" height="46" rx="8" fill="#0e251f" stroke="#27785f"/>
+  <text x="254" y="170" class="label b">第二处　ABC → GHI</text>
+  <path d="M455 163h51m-7-6 7 6-7 6" class="link"/>
+  <text x="542" y="170" class="label b">B 先返回</text>
+
+  <!-- The dashed guides link each completion to the actual document state. -->
+  <rect x="28" y="232" width="196" height="96" rx="11" fill="#141617" stroke="#303638"/>
+  <text x="126" y="265" text-anchor="middle" class="label">v0　原始正文</text>
+  <text x="126" y="303" text-anchor="middle" class="value"><tspan class="a">ABC</tspan> 与 <tspan class="b">ABC</tspan></text>
+  <path d="M224 280H356m-7-6 7 6-7 6" class="link"/>
+  <text x="290" y="266" class="muted" text-anchor="middle">先写入 B</text>
+
+  <rect x="362" y="232" width="202" height="96" rx="11" fill="#131a18" stroke="#307661"/>
+  <text x="463" y="265" text-anchor="middle" class="label">v1　第二处已改</text>
+  <text x="463" y="303" text-anchor="middle" class="value"><tspan class="a">ABC</tspan> 与 <tspan class="b">GHI</tspan></text>
+  <path d="M564 280H596m-7-6 7 6-7 6" class="link"/>
+
+  <rect x="602" y="232" width="230" height="96" rx="11" fill="#141617" stroke="#40474b"/>
+  <text x="717" y="265" text-anchor="middle" class="label">在 v1 中重新定位</text>
+  <text x="717" y="302" text-anchor="middle">检查 A 的全部改动</text>
+
+  <!-- All-or-nothing commit, including any surrounding edits. -->
+  <path d="M717 328V351H226V377m-6-7 6 7 6-7" class="link"/>
+  <path d="M634 351V377m-6-7 6 7 6-7" stroke="#d4a35c"/>
+  <circle cx="634" cy="351" r="3" fill="#e4ad5e"/>
+
+  <rect x="28" y="383" width="394" height="110" rx="11" fill="#0f1e1a" stroke="#307661"/>
+  <path d="M51 416l5 5 11-13" stroke="#51d9b7" style="stroke-width:2.4"/>
+  <text x="79" y="421" class="label b">A 只改第一处，写入 v2</text>
+  <text x="50" y="464" class="value"><tspan class="a">DEF</tspan> 与 <tspan class="b">GHI</tspan></text>
+  <text x="398" y="463" text-anchor="end">两处改动都保留</text>
+
+  <rect x="438" y="383" width="394" height="110" rx="11" fill="#211b13" stroke="#73532d"/>
+  <path d="M461 408l13 13m0-13-13 13" stroke="#f0b967" style="stroke-width:2.2"/>
+  <text x="489" y="421" class="label warn">A 也要改第二处，保留 v1</text>
+  <text x="460" y="464" class="value"><tspan class="a">ABC</tspan> 与 <tspan class="b">GHI</tspan></text>
+  <text x="808" y="463" text-anchor="end">拒绝 A 的全部改动</text>
+</svg>

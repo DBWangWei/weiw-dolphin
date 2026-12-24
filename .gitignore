@@ -13,6 +13,7 @@ private/
 data/
 latest.html
 *.pptx
+!/examples/model-disagreement.pptx
 /documents/
 preferences.lock
 prompts/.lock

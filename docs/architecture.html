@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WeiW Reader · 讲稿与本机 Codex 的交互架构</title>
+<style>
+:root{
+ --ink:var(--foreground,#1b2d3d);--paper:var(--card,#fff);--line:var(--border,#d7dfe2);
+ --subtitle:color-mix(in srgb,var(--ink) 75%,var(--paper));--dim:var(--muted-foreground,#637484);
+ --local:color-mix(in srgb,var(--success,#008777) 74%,var(--ink));
+ --remote:color-mix(in srgb,var(--info,#416bc9) 76%,var(--ink));
+ --curv:var(--radius,12px);--subtle:var(--secondary,#f1f5f7)
+}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:864px;color:var(--ink);font:14px/1.55 var(--font-sans,system-ui),"PingFang SC","Microsoft YaHei",sans-serif}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:2px solid var(--remote);outline-offset:2px}
+button:hover{color:var(--local)}
+.choices{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:0 0 14px;border-bottom:1px solid var(--line)}
+.choices button{background:transparent;padding:8px 0 10px;border:0;border-bottom:2px solid transparent;color:var(--subtitle);margin:0 0 -1px}
+.choices button[aria-pressed=true]{color:var(--local);font-weight:700;border-color:currentColor}
+.flow{--tone:var(--local);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:16px}
+.wide{grid-column:1/-1}
+.unit{min-width:0;border:1px solid var(--line);border-radius:var(--curv);background:var(--paper);padding:16px}
+.row,.bar,.legend,.tag{display:flex;align-items:center}
+.bar{gap:4px 14px;justify-content:space-between;flex-wrap:wrap}
+.row{gap:8px;line-height:1.4}
+h2{font-size:15px;font-weight:650;letter-spacing:.02em;margin:0}
+p{margin:6px 0 0;color:var(--subtitle);overflow-wrap:anywhere}
+small,code,.tag,.legend,.wire{font-size:12px}
+code{font-family:var(--font-mono,ui-monospace),monospace;font-variant-ligatures:none;color:var(--subtitle);overflow-wrap:anywhere}
+.glyph{height:19px;width:19px;flex:none;fill:none;stroke:var(--tone);stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.tag{color:var(--tone);gap:6px;font-weight:550}
+.tag:before{content:'';display:block;width:6px;height:6px;background:currentColor;border-radius:50%}
+.saved{display:flex;flex-wrap:wrap;gap:2px 9px;align-items:baseline;color:var(--dim);font-size:13px;margin-top:6px}.saved code{color:inherit}
+.service{border-color:color-mix(in srgb,var(--tone) 53%,var(--line));background:color-mix(in srgb,var(--tone) 5%,var(--paper))}
+.policy{font-size:13px;color:var(--tone);margin-top:8px;padding-top:8px;border-top:1px solid color-mix(in srgb,var(--tone) 21%,transparent)}
+.wire{display:flex;align-items:center;justify-content:center;gap:9px;min-height:42px;color:var(--subtitle);line-height:1.25}
+.wire .stroke{display:block;position:relative;border-left:1.5px solid var(--tone);align-self:stretch}
+.down:after,.up:before{content:'';position:absolute;left:-4px;width:6px;height:6px;border:solid var(--tone);border-width:0 1.5px 1.5px 0;display:block}
+.down:after{bottom:2px;transform:rotate(45deg)}
+.up:before{top:2px;transform:rotate(-135deg)}
+.col{min-width:0;display:flex;flex-direction:column}
+.globe{--tone:var(--remote)}
+.remote{background:color-mix(in srgb,var(--tone) 5%,var(--paper));border-color:color-mix(in srgb,var(--tone) 42%,var(--line));flex:1}
+.store{display:grid;align-content:space-between;gap:11px;flex:1}
+.store code{display:block;margin-top:3px}.store .group+.group{border-top:1px solid var(--line);padding-top:11px}
+.store h2{font-size:14px}
+.col .unit p{font-size:13.5px}
+.terminal code{display:block;margin-top:5px}
+.flow.off .agent{--tone:var(--dim);color:var(--dim)}
+.flow.off .agent *{--tone:var(--dim)}
+.flow.off .agent .stroke{border-left-style:dashed;opacity:.55}
+.flow.off .agent .unit{border:1px dashed var(--line);background:transparent}
+.flow.off .agent .stroke:before,.flow.off .agent .stroke:after{display:none}
+.legend{min-height:38px;margin-top:12px;gap:6px;color:var(--subtitle);align-items:baseline;line-height:1.55}
+.legend .glyph{width:15px;height:15px;--tone:currentColor;transform:translateY(3px)}
+@media(max-width:510px){
+ body{font-size:13px}.flow{column-gap:9px}.row{gap:6px}h2{font-size:14px}
+ .bar{gap:5px}.col .bar{align-items:flex-start;flex-direction:column}
+ .unit{padding:16px}.glyph{width:17px;height:17px}.col .unit p{font-size:12.5px}
+ .wire,small,code,.tag{font-size:11px}.wire{gap:6px;min-height:38px}
+ .choices button{font-size:13px}.policy{font-size:12px}.store h2{font-size:13px}
+ .terminal code{word-break:normal}.col .tag{display:none}
+}
+@media(max-width:345px){.col .glyph{display:none}.choices button{font-size:12px}.terminal code{font-size:10.5px}}
+
+:root{color-scheme:light dark}
+@media(prefers-color-scheme:dark){
+ :root{
+  --ink:var(--foreground,#f3f6f6);--paper:var(--card,#161819);--line:var(--border,#343a3b);
+  --dim:var(--muted-foreground,#a7b5b5);--local:color-mix(in srgb,var(--success,#18c9a4) 80%,var(--ink));
+  --remote:color-mix(in srgb,var(--info,#508aff) 80%,var(--ink))
+ }
+}
+.flow.off .agent p,.flow.off .agent code{color:var(--dim)}
+.policy{line-height:1.55}
+.saved{color:var(--subtitle)}
+.legend{font-size:13px}
+.terminal p,.remote p{line-height:1.65}
+.terminal{flex:1}
+.terminal .scope{color:var(--dim);margin-top:9px}
+@media (min-width:752px){
+ body{font-size:16px}
+ .row h2,.store h2{font-size:17px}
+ .col .unit p,.policy,.legend,.saved{font-size:15px}
+ code,.wire,.tag{font-size:14px}
+ .unit{padding:18px}
+ .wire{min-height:48px}
+ .choices button{padding:10px 0 13px}
+}
+@media(max-width:510px){
+ .col .unit{padding:12px}
+ .col .row{align-items:flex-start;gap:4px}
+ .store h2,.col .row h2{font-size:13px}
+ .legend,.saved{font-size:12px}
+ .col .glyph{width:15px;height:15px}
+}
+@media print{.flow,.unit{break-inside:avoid}}
+</style></head>
+<body>
+<main aria-label="讲稿工作台与大语言模型的交互架构">
+<div class="choices" role="group" aria-label="选择要查看的交互路径">
+<button data-mode="ask" aria-pressed="true">提问与追问</button>
+<button data-mode="edit" aria-pressed="false">AI 修订</button>
+<button data-mode="use" aria-pressed="false">用回答替换</button>
+<button data-mode="open" aria-pressed="false">重启工作台</button>
+</div>
+<div class="flow" id="flow" aria-live="polite" aria-atomic="true">
+<section class="unit wide">
+ <div class="bar"><div class="row"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20m-8 0v11M6 6.5h.1m3 0h.1"/></svg><h2>浏览器 · 讲稿与对话栏</h2></div><span class="tag">本机 HTML</span></div>
+ <p id="example">选中第 2 页的一句话，问「平均合格概率都是 50%，为什么先测乙？」</p>
+ <div class="saved"><code id="action">action = send</code> <span id="origin">记录页码、段落、起止位置和正文版本。</span></div>
+</section>
+<div class="wire"><i class="stroke down"></i><code id="post">POST /action</code></div>
+<div class="wire"><i class="stroke up"></i><code id="get">GET /updates</code></div>
+<section class="unit wide service">
+ <div class="bar"><div class="row"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.1M7 17.5h.1M11 6.5h6M11 17.5h6"/></svg><h2>Python 本机服务</h2></div><code>127.0.0.1:45685</code></div>
+ <p id="service">组合问答模板、有效偏好、引用原文、相关页与最近 5 条对话节选。后台执行，浏览器轮询结果。</p>
+ <div class="policy" id="policy">提问会保存对话，正文版本不变。追问仍能定位到最初引用的讲稿。</div>
+</section>
+<div class="col agent">
+ <div class="wire"><i class="stroke up down"></i><span id="cliWire">提示词与 JSON</span></div>
+ <section class="unit terminal">
+  <div class="row"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3m6 0h5"/></svg><h2>Codex CLI</h2></div>
+  <code id="command">codex exec --ephemeral</code>
+  <p id="cli">独立进程沿用本机登录和模型配置。</p>
+  <p class="scope" id="scope">提示词从标准输入传入，按指定结构读取回答。</p>
+ </section>
+ <div class="wire globe"><i class="stroke up down"></i><span id="net">请求与回答</span></div>
+ <section class="unit remote globe">
+  <div class="bar"><div class="row"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19a5 5 0 0 1-.5-10 6.7 6.7 0 0 1 13 1.5A4.35 4.35 0 0 1 18 19H7z"/></svg><h2>大语言模型</h2></div><span class="tag" id="state">远端推理</span></div>
+  <p id="model">根据本次上下文生成回答。开启自动学习后，还会给出候选偏好，供本机核对。</p>
+ </section>
+</div>
+<div class="col">
+ <div class="wire"><i class="stroke up down" id="persistLine"></i><span id="record">读历史，存问答</span></div>
+ <section class="unit store">
+  <div class="group"><div class="row"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v13c0 4 16 4 16 0v-13M4 12c0 4 16 4 16 0"/></svg><h2>SQLite 历史库</h2></div><code>history.sqlite3</code><p id="db">保存问题、引文和回答。</p></div>
+  <div class="group"><div class="row"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h5m5 0h8M3 17h9m5 0h4"/><circle cx="10.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg><h2>偏好与个人模板</h2></div><code>preferences.json · prompts/</code><p id="pref">读取写作习惯与术语，核对新偏好的证据。</p></div>
+  <div class="group"><div class="row"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM14 3v5h5m-10 4h6m-6 4h5"/></svg><h2>讲稿副本</h2></div><code>latest.html</code><p id="document">问答不会改写离线讲稿。</p></div>
+ </section>
+</div>
+</div>
+<div class="legend"><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9h.1"/></svg><span id="note">追问会附上选中的回答片段、上一轮问题、最初的原文和所引回答的前 4,500 个字符。</span></div>
+</main>
+<script>
+(() => {
+  const find = id => document.getElementById(id);
+  const fields = ['example','action','origin','post','get','service','policy','cliWire','command',
+    'cli','scope','net','state','model','record','db','pref','document','note'];
+  const ask = Object.fromEntries(fields.map(k => [k,find(k).textContent]));
+  const local = {
+    cliWire:'跳过 Codex',command:'',cli:'本机直接完成，不启动 Codex 进程。',
+    scope:'',net:'无模型请求',state:'未调用',model:'本次操作不会把讲稿或对话发送给模型。'
+  };
+  const modes = {
+    ask,
+    edit:{
+      example:'选中第 3 页对互信息的解释，输入「改成台上能直接说的问句」，点击「修订」。',
+      origin:'补上 Revise: 前缀，立即提交原文选区和指令。',
+      service:'锁定原选区，固定本次模板与正文版本。模型返回后，重新定位原文，核对可写段落和并发冲突。',
+      policy:'由本机决定是否写入。只要一处越界或冲突，就拒绝整份提案。',
+      cli:'独立进程接收修订模板、选区、允许改动的段落编号及上下文。',
+      scope:'并发上限为 4 个模型任务，单次超时为 150 秒。',
+      net:'请求与修订提案',model:'返回修改说明和拟替换的完整段落。写入前还要经过本机校验。',
+      record:'核对并保存修改',db:'记录修订前后的文字。有实际改动才生成新版本。',
+      pref:'本次明确要求优先，之后才是文档和全局偏好。',
+      document:'提交后更新当前正文与版本号。',
+      note:'等待期间可以另选一段继续修订。重叠的选区仍可提问，但不能再提交修订。'
+    },
+    use:{
+      ...local,example:'在追问的回答下点「用完整回答替换原文」，编辑草稿，确认替换。',
+      action:'action = replace',origin:'提交回答编号、所选范围和确认后的文字。',
+      get:'返回最新状态',service:'沿着回答的引用关系找到原文，在当前版本中重新定位。原文已改或选区正被修订时，拒绝覆盖。',
+      policy:'采用你确认的文字，不再调用模型。原回答在对话里保持原样。',
+      record:'保存替换结果',db:'保留旧回答，另存实际写入的文字与前后差异。',
+      pref:'直接替换不会从回答或草稿学习偏好。',
+      document:'同步更新离线副本，源文件不变。',
+      note:'也可以在回答里只选中一句话，点「用选段替换原文」。替换可以撤销。'
+    },
+    open:{
+      ...local,example:'重新启动工作台，打开同一路径、内容未变的讲稿，继续上次的工作。',
+      action:'一次性入口',origin:'验证入口，设置会话 Cookie 后跳转到首页。',post:'GET /',get:'HTML 与当前状态',
+      service:'按源路径和讲稿内容确定文档标识，从历史库重建正文、对话与版本，生成当前页面和新的页面令牌。',
+      policy:'重启不重放旧指令。已完成的工作从磁盘恢复，未完成的模型任务不会自动重跑。',
+      record:'重建文档状态',db:'重放已提交的事件，还原正文以及撤销、重做记录。',
+      pref:'读取已保存的偏好。下次提交时读取对应模板。',
+      document:'按当前正文重新生成离线副本。',
+      note:'同一数据目录可共享全局偏好和个人模板。移动源文件或改变原始正文会建立独立历史。'
+    }
+  };
+  const buttons = [...document.querySelectorAll('[data-mode]')];
+  function show(mode) {
+    if (!Object.hasOwn(modes, mode)) mode = 'ask';
+    const view = {...ask,...modes[mode]};
+    for (const button of buttons) button.setAttribute('aria-pressed',String(button.dataset.mode===mode));
+    for (const key of fields) {
+      const el = find(key);
+      el.textContent = view[key];
+      el.hidden = !view[key];
+    }
+    find('flow').classList.toggle('off',mode==='open'||mode==='use');
+  }
+  buttons.forEach((button,index) => {
+    button.addEventListener('click',()=>show(button.dataset.mode));
+    button.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      event.preventDefault();
+      const target = buttons[(index + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length];
+      target.focus();
+      target.click();
+    });
+  });
+  window.addEventListener('hashchange',()=>show(location.hash.slice(1)));
+  show(location.hash.slice(1));
+})();
+</script>
+</body></html>

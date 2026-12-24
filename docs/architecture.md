@@ -1,81 +1,115 @@
-# 工作台怎样与本机 Codex 交互
+# WeiW Reader 如何调用本机 Codex
 
-## 入口和数据流
+浏览器负责选中文字，Python 服务决定哪些改动可以写入。**提问和 AI 修订会调用模型。直接采用回答、撤销和重启都在本机完成。**
 
-`启动工作台.command` 是 Finder 可以双击的启动入口。它只负责找到同目录的 `reader.py`，把参数原样传给系统 Python。命令行直接运行 `python3 reader.py` 也会启动同一个服务。旧版把 Python、提示词和网页组装逻辑放在一个启动文件里，独立版本把这些职责分开，方便分别测试、替换和审查。
+[交互架构图](architecture.html) · [一次修订的完整过程](#一次修订的完整过程) · [并发与冲突](#并发与冲突) · [偏好如何自动形成](#偏好如何自动形成) · [回到演示](../README.md)
 
-```mermaid
-flowchart LR
-  subgraph Mac["用户的 Mac"]
-    launch["启动工作台.command"] --> app["reader.py 本机服务"]
-    file["源 JSON 或带数据的 HTML"] -->|只读| doc["document.py 提取文本"]
-    doc --> app
-    ui["浏览器左侧讲稿和右侧对话"] <-->|"回环 HTTP"| app
-    app <-->|"创建请求和收取提案"| client["codex_client.py"]
-    templates["模板和个人覆盖"] --> client
-    prefs["preferences.py"] -->|有效偏好| client
-    client -->|标准输入| cli["临时 Codex CLI 进程"]
-    cli -->|结构化输出| client
-    app -->|校验候选偏好| prefs
-    prefs <-->|本机文件| settings[("preferences.json")]
-    app -->|校验选区与版本| diff["ranges.py"]
-    diff --> history["history.py"]
-    history --> db[("SQLite 对话及版本")]
-    app --> snap["最新文字副本 latest.html"]
-  end
-  cli <-->|"按本机配置请求"| llm["模型服务"]
+下载仓库后，双击本目录的 `architecture.html` 即可离线切换四种操作。也可以用左右方向键切换。GitHub 里可以展开下方的静态图。图中使用[五页示例](../examples/README.md)的端口 `45685`，根目录启动器默认使用 `45683`。
+
+![提问与追问的完整路径。浏览器把选区交给 Python，后者读取本机偏好和历史，通过 Codex CLI 请求模型，最后只写对话记录。](assets/architecture-ask.png)
+
+<details>
+<summary><strong>AI 修订</strong> · 模型提出改动，本机核对选区和版本后写入</summary>
+
+![修订时，Python 锁定选区、核对模型提案，写入 SQLite 并更新离线讲稿](assets/architecture-edit.png)
+
+</details>
+
+<details>
+<summary><strong>用回答替换</strong> · 怎样从追问找到最初的讲稿位置</summary>
+
+![通过回答编号找回原始引用，在本机确认目标和写入草稿，跳过模型](assets/architecture-use.png)
+
+</details>
+
+<details>
+<summary><strong>重启工作台</strong> · 哪些状态从磁盘恢复</summary>
+
+![重启时从 SQLite 重建正文和对话，读取偏好，不重新执行旧的模型请求](assets/architecture-open.png)
+
+</details>
+
+## 一次修订的完整过程
+
+以[并发修订截图](assets/04-concurrent-revision.png)为例。用户已经在第 2 页把追问的回答写回原文，正文是 v1。接下来要把第 3 页的互信息定义改成更适合演讲的问句。
+
+### 1. 浏览器提交选区和指令
+
+点击「修订」后，[chat.js](../frontend/chat.js) 补上 `Revise: ` 前缀，向 `POST /action` 提交请求。以下用简短的示例任务编号展示请求体，坐标对应[演示讲稿](../examples/model-disagreement.json)的实际文字。
+
+```json
+{
+  "action": "send",
+  "job": "demo-revision-01",
+  "base": 1,
+  "page": 3,
+  "parts": [{"id": "p03b03", "start": 0, "end": 36}],
+  "message": "Revise: 把这句话改成台上能直接说的问句。保留“互信息”和“平均”，说清楚要区分的是两个模型。"
+}
 ```
 
-浏览器拿到临时页面令牌，不读取 Codex 登录信息。启动链接只使用一次，之后跳转到根路径。服务校验本机 Host、会话 Cookie、写操作的 Origin 和页面令牌。后台轮询也要求页面令牌，避免同一端口换文档后旧标签页接收新内容。页面访问仅限本机，模型服务仍可能在远端。
+`base` 是用户选中文字时的正文版本。前端把浏览器的 UTF-16 偏移换成 Unicode 码点，起点包含、终点排除。后端根据这组坐标从对应版本取出原文，校验范围并保留选区。前端收到任务状态后可以继续提交其他问题。
 
-| 模块 | 责任 |
+### 2. Python 构造上下文
+
+| 输入 | 这次请求里的内容 |
 | --- | --- |
-| [reader.py](../reader.py) | 启动 HTTP 服务、校验来源、处理任务、保留选区、控制提交 |
-| [document.py](../document.py) | 只读取结构化文本，转义后注入自带页面，原子更新离线副本 |
-| [frontend/reader.html](../frontend/reader.html)、[chat.js](../frontend/chat.js) | 阅读和导出、浏览器选区转换、异步任务、引用和历史 |
-| [frontend/preferences.js](../frontend/preferences.js)、[preferences.py](../preferences.py) | 偏好管理、提取与去重、优先级、候选项和文件锁 |
-| [frontend/prompts.html](../frontend/prompts.html)、[templates.py](../templates.py) | 模板编辑、个人覆盖、恢复默认值与提交时的模板快照 |
-| [codex_client.py](../codex_client.py) | 提示词组装、输出模式、临时进程、超时、返回值与可写段落校验 |
-| [scope.py](../scope.py) | 识别典型的批量指令，在修订与偏好提取时共用同一套判断 |
-| [ranges.py](../ranges.py)、[history.py](../history.py) | 计算文本差异、重新定位引用、校验并发修改、保存和恢复版本 |
-| [computation.py](../computation.py) | 预留接口。当前没有 Python 或 Bash 计算执行器 |
+| 原文 | 互信息衡量的是，观察测试结果后，我们对模型身份的不确定性平均减少了多少。 |
+| 页面 | 第 3 页的标题和三段正文。问题显式提到「第 2 页」时还可以补入该页 |
+| 历史 | 最近五个已完成请求的节选。引文、指令、回答各取前 500、900、1,300 个字符 |
+| 直接选区 | `p03b03` 中的 36 个字符 |
+| 可提交的段落 | `p03b03` 和同页同组的两段邻文 `p03b02`、`p03b04`。只有需要衔接时才应改邻文 |
+| 写作要求 | 提交时生效的通用、修订、偏好模板，以及当前有效的写作习惯和术语 |
+| 输出格式 | 问答返回 `answer`，修订另有 `edits`。自动学习开启时还要求 `signals` |
 
-## 为什么每次开独立进程
+追问时还会附上选中的回答片段、上一轮问题、最初引用的讲稿和父回答前 4,500 个字符。旧引文已无法在当前正文定位时，程序标记 `historicalQuote`，不把旧坐标当成新正文的位置。这样用户仍能讨论旧文字，又能防止旧回答覆盖新内容。
 
-在两个段落同时提交 A、B 时，B 可能先返回。若把两件事都追加到同一条持续会话，就需要决定第二条是否能看到第一条尚未完成的推理、工具输出和修改结果，还需要处理同一会话的排队、取消和重试。当前做法把任务输入固定在提交时。它们可以独立计算，回到工作台后按最新正文重新校验，再决定能否提交。
+### 3. 本机 Codex CLI 请求模型
 
-```mermaid
-sequenceDiagram
-    participant U as 浏览器
-    participant S as 本机工作台
-    participant A as Codex 进程 A
-    participant B as Codex 进程 B
-    participant D as SQLite
-    U->>S: 修订 A，引用第一个 ABC
-    S->>S: 校验范围，锁定选区，保存输入快照
-    S-->>U: 已排队，输入框可继续使用
-    S->>A: 模板、有效偏好、版本 v0 选区
-    U->>S: 修订 B，引用第二个 ABC
-    S->>B: 另一份独立输入
-    B-->>S: 提案 B
-    S->>D: 验证并写入 v1
-    A-->>S: 提案 A
-    S->>S: 在 v1 上重新定位，检查额外改动
-    alt 范围无冲突
-        S->>D: 整次写入 v2
-        S-->>U: 展示两次实际差异
-    else 目标已变或衔接句冲突
-        S-->>U: 拒绝整份 A 提案，保留 v1
-    end
+[codex_client.py](../codex_client.py) 从 `~/.codexpro`、`~/.codex-pro`、`~/.codex` 中选择第一个含 `config.toml` 的目录作为 `CODEX_HOME`。本机配置提供登录状态和模型选择。模型服务可能在远端，网页无需保存 API 密钥。
+
+以下命令节选说明数据怎样传递。程序在独立的临时目录里创建输出模式文件，另有关闭工具的参数。完整参数以代码为准。
+
+```sh
+codex --disable memories exec \
+  --no-subagents --skip-git-repo-check \
+  --ephemeral --sandbox read-only \
+  --output-schema reply.json -o last.json -
 ```
 
-独立进程使并发与上下文选择更明确，但会增加进程启动和重复输入的成本。工作台要自己维护聊天、引用、摘要和偏好。`--ephemeral` 用于临时执行，程序不续接上一轮 CLI 会话。`--disable memories` 用于关闭该次调用的原生记忆功能。工作台仍通过 SQLite 和本地偏好文件保留自己的跨会话数据。这两个选项本身不能承诺删除服务提供方的记录，也不能单独完成操作系统级隔离。
+末尾的 `-` 表示从标准输入读取本次提示词和 JSON 上下文。工作台从 `last.json` 读取结构化返回值。单次调用超时为 150 秒。
 
-当前并发上限为四个模型任务，其余排队。模型调用在锁外运行，锁主要用于登记目标、核对当前状态和写入。浏览器通过 `/updates?since=…` 轮询。刷新页面可以找回同一进程中的任务，服务被强制终止后无法恢复未完成任务。每份文档另有一个进程级文件锁。
+### 4. 工作台校验提案并提交
+
+下面用本次演示的实际改写结果说明返回格式。为便于阅读，省略可选的偏好信号字段。
+
+```json
+{
+  "answer": "改成了适合台上直接说的问句，保留了“互信息”和“平均”，并明确了要区分的是两个模型。",
+  "edits": [{
+    "id": "p03b03",
+    "text": "用互信息来衡量，一次测试平均能提供多少信息，帮我们区分这两个模型？"
+  }]
+}
+```
+
+模型返回的是完整段落。工作台将它分解为文字差异，核对段落编号、选区、标题、并发改动和原文版本。遇到越界或冲突就拒绝整份提案。通过后，SQLite 记录指令、回答和前后差异，正文进入 v2，更新 `latest.html`。[实际写入的版本差异](assets/05-history.png)里只有这句话，下一段的公式保留。
+
+程序能检查位置和冲突，但很难自动判断每处衔接改动是否真的必要。请核对版本差异。已识别的全稿替换请求会在排队前拒绝，详见[范围与例外](design.md)。
+
+## 并发与冲突
+
+在同一段「ABC 与 ABC」里，先提交修订 A，再提交修订 B。两次选区各自指向不同的 ABC。B 先完成时，如果 A 的提案只涉及第一处，就可以保留两个结果。如果 A 顺带改了第二处，工作台会拒绝整次 A，保留 B 的成果。
+
+![先提交的 A 后返回，B 先写入 v1。A 在新版本中重新定位后成功写入 v2，或者因修改冲突而被整次拒绝。](assets/concurrency.svg)
+
+**并发由 Python 线程池提供。** 同时最多运行四个模型任务，其他请求排队。模型运行时不占用正文提交锁。浏览器通过 `GET /updates?since=…` 轮询。刷新页面能找回同一服务进程中的任务，强制终止进程会丢失未完成的任务。
+
+每轮独立调用，输入固定在提交时。A、B 不会把彼此尚未完成的输出当成已确定的上下文。代价是重复传入部分历史和进程启动时间。`--ephemeral` 用于临时执行，工作台也不续接旧 CLI 会话。`--disable memories` 关闭本次调用的 Codex 原生记忆。两者都无法单独提供操作系统级隔离，也不决定模型服务方的数据保留策略。
 
 ## 实际发送了什么
 
-模板的逐字内容可直接打开以下文件查看。按组合顺序，每次调用读取个人版本或仓库默认值。`templates.py` 在提交时固定模板内容，并把各片段的指纹放入该请求记录。指纹只能帮助判断版本是否相同，不足以反推出已覆盖的文字。
+模板的逐字内容见下方链接。每次调用按顺序读取个人覆盖或仓库默认值。`templates.py` 在提交时固定模板内容，并把各片段的指纹放入该请求记录。指纹只能帮助判断版本是否相同，不足以反推出已覆盖的文字。
 
 1. [通用规则](../prompts/common.md)。
 2. [问答](../prompts/question.md) 或 [修订](../prompts/revision.md)。
@@ -120,11 +154,6 @@ If the request requires broader scope, return no edits and explain the limitatio
 }
 ```
 
-- `currentPages` 包括当前页、选区涉及的页，以及问题中按「第 2 页」格式明确提及的页面。`previous` 最多取最近五个已完成请求，对引文、消息、回答分别截取前 500、900、1,300 个字符。历史引文无法在新版本定位时，程序保留旧引文并标记 `historicalQuote`，不把旧位置当成新正文位置。
-- 从回答发起追问还会附 `answerExcerpt`、`parentAnswer`、`priorQuestion` 和 `originalPassage`。无论追问多少次，写回目标都要从原始正文引用重新定位。
-- 模型返回 `answer`。修订另有 `edits`，每项含段落 `id` 和完整新文本 `text`。开启自动学习时另有 `signals`，每项含 `kind`、`key`、`value` 和 `evidence`。结构由客户端生成的 JSON Schema 约束。点击「用选段替换原文」或确认完整回答草稿时，不再调用模型。
-- 前端把 UTF-16 选区转换为 Unicode 码点，起点包含、终点排除。后端先验证页和段落，再将完整新文本分解为差异。模型只改变附近另一处同名词、目标已变、标题被清空或任一实际改动与其他任务冲突时，拒绝提交。允许同页同组紧邻的 `speech` 或 `reason` 段落参与衔接，不能据此判断这些改动在语义上一定必要。
-
 ## 偏好如何自动形成
 
 1. 本地规则只分析本轮用户指令，区分「以后」「默认」「本次」等时间词，识别回答语言、修订语言、风格和术语的方向。默认能识别中文、简繁体、英文、日文和法文等表达。复杂要求可手动加入偏好。
@@ -140,3 +169,21 @@ If the request requires broader scope, return no edits and explain the limitatio
 复用本机配置可以沿用登录和模型选择，也意味着自定义 MCP 服务或其他配置可能存在。当前没有逐一验证或屏蔽所有自定义扩展，不能把文本模式视为完全隔离的计算环境。请先核对本机配置，再处理敏感资料。
 
 真正需要核验数字时，建议用户明确选择计算模式，提供待核对的输入和公式。单独的受限环境执行代码，列出可复算的输入、过程、结果、误差和失败信息。正文仍需独立提交。需要长期资料积累时，可按项目单独选择研究模式，明确哪些文件可以读、哪些结论可以记住、如何删除记忆。这些能力仍在 [TODO](../TODO.md) 中。
+
+## 启动入口与代码位置
+
+`启动工作台.command` 是 Finder 可以双击的启动入口。它只负责找到同目录的 `reader.py`，把参数原样传给系统 Python。命令行直接运行 `python3 reader.py` 也会启动同一个服务。旧版把 Python、提示词和网页组装逻辑放在一个启动文件里，独立版本把这些职责分开，方便分别测试、替换和审查。
+
+浏览器拿到临时页面令牌，不读取 Codex 登录信息。启动链接只使用一次，之后跳转到根路径。服务校验本机 Host、会话 Cookie、写操作的 Origin 和页面令牌。后台轮询也要求页面令牌，避免同一端口换文档后旧标签页接收新内容。页面访问仅限本机，模型服务仍可能在远端。
+
+| 模块 | 责任 |
+| --- | --- |
+| [reader.py](../reader.py) | 启动 HTTP 服务、校验来源、处理任务、保留选区、控制提交 |
+| [document.py](../document.py) | 只读取结构化文本，转义后注入自带页面，原子更新离线副本 |
+| [frontend/reader.html](../frontend/reader.html)、[chat.js](../frontend/chat.js) | 阅读和导出、浏览器选区转换、异步任务、引用和历史 |
+| [frontend/preferences.js](../frontend/preferences.js)、[preferences.py](../preferences.py) | 偏好管理、提取与去重、优先级、候选项和文件锁 |
+| [frontend/prompts.html](../frontend/prompts.html)、[templates.py](../templates.py) | 模板编辑、个人覆盖、恢复默认值与提交时的模板快照 |
+| [codex_client.py](../codex_client.py) | 提示词组装、输出模式、临时进程、超时、返回值与可写段落校验 |
+| [scope.py](../scope.py) | 识别典型的批量指令，在修订与偏好提取时共用同一套判断 |
+| [ranges.py](../ranges.py)、[history.py](../history.py) | 计算文本差异、重新定位引用、校验并发修改、保存和恢复版本 |
+| [computation.py](../computation.py) | 预留接口。当前没有 Python 或 Bash 计算执行器 |
