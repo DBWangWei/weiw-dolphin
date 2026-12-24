@@ -17,6 +17,7 @@ export type Target = RangeTarget | DocumentTarget;
 export type Selection = Content & Readonly<{
   ref: DocumentRef;
   location: Location;
+  surroundings?: Readonly<{ before: string; after: string }>; // Displayed context only. Never a write grant.
   range: RangeTarget | null; // Text can be quotable without an exact source mapping.
 }>;
 export type Projection = Content & Readonly<{
@@ -49,11 +50,14 @@ export type AnswerQuote = Readonly<{
   origin: RangeTarget | null;
 }>;
 export type Context = Selection | Projection | AnswerQuote;
+export type ApprovalPolicy = 'outside' | 'always' | 'never';
+export type ReadOnlyReference = Readonly<{ documentId: string; version: number }>;
 export type Request = Readonly<{
   jobId: string;
   ref: DocumentRef;
   location: Location | null;
-  context: readonly Context[];
+  context: Context; // Primary selection, viewport, full document or answer excerpt.
+  references: readonly ReadOnlyReference[]; // Explicit, one request only. Never write targets.
   instruction: string;
 }> & (
   | { readonly mode: 'question'; readonly target: null }
@@ -62,20 +66,25 @@ export type Request = Readonly<{
 );
 
 /**
- * Host-side contract for future format adapters. A job is bound to one document.
- * prepare resolves the stored job and plans the actual changes without writing.
- * commit refers to a frozen preview. The model has no access to this interface.
+ * Host-side domain contract. Python implements the operations via /action and /updates.
+ * One shared timeline, one primary document per job. The host owns all coordinates.
+ * A frozen preview may move through verified, disjoint edits only.
  */
 export type Preview = Readonly<{
   proposalId: string;
   base: DocumentRef;
+  scope: 'selection' | 'nearby' | 'document';
   changes: readonly Readonly<{ location: Location; before: Content; after: Content }>[];
   warnings: readonly string[];
   requiresConfirmation: boolean;
 }>;
-export type Receipt = Readonly<{ ref: DocumentRef; dirty: boolean }>;
+export type Receipt = Readonly<{
+  ref: DocumentRef;
+  destination: 'source' | 'reflowed-pdf';
+  backupVersion: number;
+}>;
 export type JobEvent = Readonly<{ jobId: string; ref: DocumentRef }> & (
-  | { readonly status: 'queued' | 'running' | 'cancelled' }
+  | { readonly status: 'queued' | 'running' }
   | { readonly status: 'answered'; readonly answer: Content }
   | { readonly status: 'preview'; readonly preview: Preview }
   | { readonly status: 'committed'; readonly receipt: Receipt }
@@ -85,13 +94,8 @@ export interface DocumentSession {
   readonly views: readonly string[];
   readonly ref: DocumentRef;
   readonly dirty: boolean;
-  submit(request: Request): Promise<void>; // Resolves on acceptance, not model completion.
-  subscribe(listener: (event: JobEvent) => void): () => void;
-  cancel(jobId: string): Promise<void>;
-  prepare(jobId: string, replacement: Content): Promise<Preview>;
-  commit(proposalId: string, decision: 'automatic' | 'confirmed'): Promise<Receipt>;
-  discard(proposalId: string): Promise<void>;
-  save(ref: DocumentRef, mode: Capabilities['saveModes'][number]): Promise<Receipt>;
+  saveSource(base: DocumentRef, text: string): Promise<Receipt>;
+  restore(base: DocumentRef, version: number): Promise<Receipt>;
 }
 
 /** Host-local wrapper. Native snapshot/patch/byte details never travel to the model. */
@@ -108,7 +112,13 @@ export interface FormatAdapter<Snapshot, Patch> {
 
 /** Local UI only. The user chooses a file. Changing views preserves the session. */
 export interface Workspace {
-  open(): Promise<DocumentSession | null>;
+  readonly policy: ApprovalPolicy;
+  setPolicy(policy: ApprovalPolicy): Promise<void>;
+  open(): Promise<readonly DocumentSession[]>;
+  submit(request: Request): Promise<void>; // Returns on acceptance, ahead of model completion.
+  subscribe(listener: (event: JobEvent) => void): () => void;
+  confirm(proposalId: string): Promise<Receipt>; // Persists on acceptance.
+  discard(proposalId: string): Promise<void>;
   mount(session: DocumentSession, viewId: string): Promise<{
     canvas: Canvas;
     dispose(): void;

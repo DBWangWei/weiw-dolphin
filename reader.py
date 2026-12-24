@@ -656,7 +656,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "连接已更新，请刷新页面。"})
         try:
             n = int(self.headers.get("Content-Length", "0"))
-            if not 0 < n < 160000:
+            if not 0 < n < getattr(r, "request_limit", 160000):
                 raise ValueError("size")
             self.connection.settimeout(15)
             req = json.loads(self.rfile.read(n))
@@ -678,28 +678,49 @@ class Handler(BaseHTTPRequestHandler):
 
 def parse_args(argv=None):
     opt = argparse.ArgumentParser()
-    inputs = opt.add_mutually_exclusive_group()
-    inputs.add_argument(
-        "source",
-        nargs="?",
+    opt.add_argument(
+        "files",
+        nargs="*",
         type=Path,
-        help="讲稿 JSON 或含 readerBlocks 的 HTML",
+        help="讲稿 JSON 或工作台 HTML，或多份 Markdown / HTML / TXT / PDF",
     )
-    inputs.add_argument(
-        "--demo", action="store_true", help="打开五页示例，单独保存数据"
+    modes = opt.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--workspace",
+        action="store_true",
+        help="打开多文件工作台，接受编辑后自动写入文件",
     )
+    modes.add_argument("--demo", action="store_true", help="打开五页示例，单独保存数据")
     opt.add_argument("--no-open", action="store_true")
     opt.add_argument("--port", type=int)
     opt.add_argument("--data-dir", type=Path)
-    args = opt.parse_args(argv)
-    if args.source is None:
+    args = opt.parse_intermixed_args(argv)
+    if args.files and args.demo:
+        opt.error("--demo 不能与文件路径一起使用")
+    args.source = args.files[0] if args.files else None
+    if not args.demo and args.source:
+        suffix = args.source.suffix.lower()
+        if len(args.files) > 1 or suffix in (
+            ".md",
+            ".markdown",
+            ".txt",
+            ".pdf",
+            ".htm",
+        ):
+            args.workspace = True
+        elif suffix == ".html" and not args.workspace:
+            try:
+                load_document(args.source.expanduser())
+            except ReaderError:
+                args.workspace = True
+    if args.source is None and not args.workspace:
         args.source = (
             ROOT
             / "examples"
             / ("model-disagreement.json" if args.demo else "demo.json")
         )
     if args.port is None:
-        args.port = 45685 if args.demo else PORT
+        args.port = 45685 if args.demo else 45687 if args.workspace else PORT
     if not 1 <= args.port <= 65535:
         opt.error("端口应为 1–65535")
     if args.data_dir is None:
@@ -715,15 +736,20 @@ def main():
         os.umask(0o077)
     args.data_dir = args.data_dir.expanduser().resolve()
     args.data_dir.mkdir(exist_ok=True, parents=True, mode=0o700)
-    source = args.source.expanduser().resolve()
-    try:
-        identity = hashlib.sha256(
-            packed(
-                [str(args.data_dir), document_id(source, load_document(source))]
-            ).encode()
-        ).hexdigest()
-    except ReaderError as exc:
-        raise SystemExit(str(exc))
+    if args.workspace:
+        from workspace import Workspace
+
+        paths = [path.expanduser().absolute() for path in args.files]
+        binding = ["workspace", *[str(path) for path in paths]]
+    else:
+        source = args.source.expanduser().resolve()
+        try:
+            binding = document_id(source, load_document(source))
+        except ReaderError as exc:
+            raise SystemExit(str(exc))
+    identity = hashlib.sha256(
+        packed([str(args.data_dir), binding]).encode()
+    ).hexdigest()
     url = "http://127.0.0.1:%d/" % args.port
     keyfile = args.data_dir / ("start-%s.key" % args.port)
 
@@ -752,9 +778,15 @@ def main():
         httpd.auth = secrets.token_urlsafe(32).encode()
         httpd.entry_lock = threading.Lock()
         httpd.identity = identity
-        httpd.reader = Reader(source, args.data_dir)
-        print("WeiW Reader ·", source.name)
-        print("本机讲稿副本与历史目录", httpd.reader.output.parent)
+        if args.workspace:
+            httpd.reader = Workspace(paths, args.data_dir)
+            print("WeiW Reader · 文件工作台")
+            print("接受修订后自动写回。PDF 另存为重排副本。")
+            print("本机版本与恢复副本目录", args.data_dir / "files")
+        else:
+            httpd.reader = Reader(source, args.data_dir)
+            print("WeiW Reader ·", source.name)
+            print("本机讲稿副本与历史目录", httpd.reader.output.parent)
         print("保留此窗口以使用对话，按 Control + C 停止。")
         httpd.seen = time.monotonic()
         launch()

@@ -1,16 +1,34 @@
 # WeiW Reader
 
-在讲稿里选一句话，向右侧的 Codex 提问。你可以继续追问，挑一句回答替换原文，或直接让模型修订。每次写入都能查看差异、撤销或恢复。
+在文档里选一句话，向右侧的 Codex 提问。你可以继续追问，挑一句回答替换原文，或直接让模型修订。每次写入都留有版本，可以恢复。
 
-[快速启动](#快速启动) · [五页示例](#五页示例) · [全部操作案例](examples/README.md) · [打开自己的讲稿](#打开自己的讲稿) · [提示词与偏好](#调整提示词与偏好) · [架构说明](docs/architecture.md)
+[多文件工作台](#多文件工作台) · [快速启动](#快速启动) · [五页示例](#五页示例) · [全部操作案例](examples/README.md) · [打开自己的讲稿](#打开自己的讲稿) · [提示词与偏好](#调整提示词与偏好) · [架构说明](docs/architecture.md)
 
 [可离线切换的交互架构图](docs/architecture.html) — 下载这个 HTML 文件，用浏览器打开，即可切换「提问与追问」「AI 修订」「用回答替换」「重启工作台」四种场景，查看各自的数据流。无需启动工作台或连接网络。
 
-**功能分支 · [Canvas 与 Agent 接口草案](docs/canvas.md)**　现有讲稿已接入首个 [Canvas 适配器](frontend/slide_canvas.js)，可读取选区、可见段落和全文并跳回原位置。[接口定义](frontend/canvas.d.ts)还描述了多文件、不同视图和写回流程。普通 Markdown、HTML、PDF 的打开与原位保存仍待实现。
+## 多文件工作台
+
+在 [Canvas 功能分支](https://github.com/DBWangWei/weiw-reader/tree/feature/canvas-agent-api)中，可以同时打开 Markdown、HTML、TXT 和有文字层的 PDF。右侧共用一栏对话，每次修订只写入一个文件。原有讲稿仍使用下方的[讲稿启动器](#快速启动)。
+
+1. [下载这个分支的 ZIP](https://github.com/DBWangWei/weiw-reader/archive/refs/heads/feature/canvas-agent-api.zip)，解压整个目录。按[快速启动](#快速启动)安装 Python，模型问答另需本机 Codex。
+2. macOS 双击 [open-workspace.command](open-workspace.command)，Windows 双击 [open-workspace.cmd](open-workspace.cmd)。点「打开文件」可多选，也可继续加文件。默认端口为 `45687`。
+3. **接受修订会直接写回文件并保留恢复副本。** 首次练习可把 [brief.md](examples/workspace/brief.md) 和 [evidence.html](examples/workspace/evidence.html) 复制到同一临时目录再打开。选中简报里的「我们建议先测样品 B，因为模型对它的预测分歧更大。」，点「引用文件」勾选预测记录，问「请核对两组的均值和极差，这个建议有依据吗？」
+4. 选中回答的一句继续追问，或点「用完整回答替换原文」编辑后采用。也可重新选中原文，输入「用一句话说清理由，保留两组的数值」，点「修订」。**引用文件只在本轮提供全文**，下次要对照数据请再勾选。
+
+![在 Markdown 简报中选中一句，引用 HTML 预测记录，再从回答选取片段追问](docs/assets/workspace.png)
+
+*实际工作台截图，使用虚构示例数据和模拟的 Codex 回答。*
+
+- **上下文**　有选区时附上附近文字，没选时取屏幕可见部分。点「全文」才以整篇为目标。勾选的其他文件只读。共享对话不会自动把所有聊天记录发送给模型。
+- **确认**　默认「超出选区确认」。也可切到「每次修订确认」或「无需确认」，设置会保留。关闭确认后，文件和范围检查仍会执行。
+- **源码**　Markdown 和 HTML 可在预览、源码两种视图提问。能准确对应源码的选区可修订。手动改源码后按 `⌘S` 或 `Ctrl+S` 保存。「版本历史」可恢复旧版。
+- **PDF**　先在仓库目录用启动工作台的 Python 执行 `python3 -m pip install -r requirements-pdf.txt`，Windows 可用 `py -3 -m pip install -r requirements-pdf.txt`。提取的正文会重新排版为同目录的 `文件名.revised.pdf`，原件保留。此模式不复制图表、原版式或扫描件文字。
+
+[启动命令、完整示例与限制](docs/canvas.md) · [Canvas 类型定义](frontend/canvas.d.ts) · [文本适配器](frontend/text_canvas.js) · [讲稿适配器](frontend/slide_canvas.js)
 
 ## 快速启动
 
-1. [下载 ZIP](https://github.com/DBWangWei/weiw-reader/archive/refs/heads/main.zip)，**解压整个文件夹**。工作台只用 Python 3.9 及以上版本的标准库。Windows 可从 [Python 官网](https://www.python.org/downloads/windows/) 安装，确保命令提示符中能运行 `py -3 --version` 或 `python --version`。
+1. [下载 ZIP](https://github.com/DBWangWei/weiw-reader/archive/refs/heads/main.zip)，**解压整个文件夹**。讲稿模式只用 Python 3.9 及以上版本的标准库。Windows 可从 [Python 官网](https://www.python.org/downloads/windows/) 安装，确保命令提示符中能运行 `py -3 --version` 或 `python --version`。
 2. 要提问或让 AI 修订，请在同一台电脑上安装 [Codex CLI](https://developers.openai.com/codex/cli/)，运行 `codex login` [完成登录](https://developers.openai.com/codex/auth/)。Windows 请在**命令提示符**中运行 `codex login status` 确认，单独装在 WSL 中的 Codex 不会被 Windows 启动器调用。只读讲稿可跳过这一步。
 3. 第一次使用，建议双击下表中的**五页示例**。浏览器会自动打开，使用期间请保留终端窗口。结束时在终端按 `Ctrl+C`。
 
@@ -99,7 +117,7 @@ python3 reader.py "/path/to/讲稿.json"
 **Codex 配置**优先使用环境变量 `CODEX_HOME` 指定的已有目录，须用绝对路径。未指定时，工作台在用户主目录下依次检查 `.codexpro`、`.codex-pro`、`.codex`，先找 `config.toml`，再按相同顺序找 `auth.json`，最后尝试已有的 `.codex` 目录。Windows 的主目录是 `%USERPROFILE%`。若已在终端里设置临时环境变量，请从同一终端启动工作台。
 
 - **JSON 讲稿**按阅读顺序排列。每块文字有唯一的非纯数字 ID、正整数页码 `page`、显示名称 `label`、分组 `group` 和纯文本 `text`。页码按非递减顺序排列。参考[示例文件](examples/model-disagreement.json)。
-- **旧版工作台 HTML** 需含 `readerBlocks` 数据。程序合并 `localSnapshot.blocks` 中的改动作为第 0 版，只导入可编辑文字，不执行输入脚本。图片、媒体、手写批注、旧聊天与历史仍留在原工作台。当前不能直接打开 PPTX 或任意网页。
+- **旧版工作台 HTML** 需含 `readerBlocks` 数据。程序合并 `localSnapshot.blocks` 中的改动作为第 0 版，只导入可编辑文字，不执行输入脚本。图片、媒体、手写批注、旧聊天与历史仍留在原工作台。普通 HTML 文件请用[多文件工作台](#多文件工作台)打开。PPTX 仍需先转换。
 - **续写与导出**请继续打开同一路径的原始文件。移动文件或更改源正文会建立独立历史。「导出文档 HTML」生成可离线阅读的静态正文，不含版本历史。
 
 ## 调整提示词与偏好
@@ -116,7 +134,9 @@ python3 reader.py "/path/to/讲稿.json"
 
 模板是普通文本，不需要占位符。仓库文件提供默认值，个人覆盖保存在数据目录下的 `prompts/`，对共用该目录的讲稿生效。也可直接修改 Markdown 文件。输出格式和服务器写入权限由程序控制。
 
-点击 **偏好** 管理写作与术语规则。「以后请用简体中文回答」通常立即生效。「先讲直觉」等较弱信号，在同一文档里累计三次一致观察后生效。写作风格默认全局，术语默认仅限当前文档。优先级从高到低为本次明确要求、文档偏好、全局偏好、普通默认值。自动识别可能误判复杂的否定和引语。关闭自动学习后仍可使用、编辑和删除已有规则。
+多文件工作台的通用、修订模板分别是 [workspace_common.md](prompts/workspace_common.md) 和 [workspace_revision.md](prompts/workspace_revision.md)，其他模式与讲稿共用。
+
+在讲稿模式点击 **偏好** 管理写作与术语规则。「以后请用简体中文回答」通常立即生效。「先讲直觉」等较弱信号，在同一文档里累计三次一致观察后生效。写作风格默认全局，术语默认仅限当前文档。优先级从高到低为本次明确要求、文档偏好、全局偏好、普通默认值。自动识别可能误判复杂的否定和引语。关闭自动学习后仍可使用、编辑和删除已有规则。
 
 ## 数据与备份
 
@@ -125,9 +145,9 @@ python3 reader.py "/path/to/讲稿.json"
 | Windows | `%LOCALAPPDATA%\WeiW Reader Standalone`（可粘贴到文件资源管理器地址栏） |
 | macOS | `~/Library/Application Support/WeiW Reader Standalone/` |
 
-五页示例使用其中的 `Demo/` 子目录。可用 `--data-dir` 指定独立目录。`preferences.json` 保存偏好与候选项，`prompts/` 保存个人模板，`documents/<文档标识>/` 保存 `history.sqlite3` 和正文副本 `latest.html`。两台电脑不会自动同步历史或偏好。
+五页示例使用其中的 `Demo/` 子目录。可用 `--data-dir` 指定独立目录。`preferences.json` 保存偏好与候选项，`prompts/` 保存个人模板，`documents/<文档标识>/` 保存 `history.sqlite3` 和正文副本 `latest.html`。多文件工作台把对话和确认策略存入 `workspace.sqlite3`，各文件的版本和写入前副本位于 `files/<文档标识>/history.sqlite3` 及 `backups/`。两台电脑不会自动同步历史或偏好。
 
-备份时请先关闭服务，保留源文件和整个数据目录。「导出全部记录」含私人聊天和旧版本，请谨慎分享。**本机 CLI 仍可能把内容发送到远端模型**，包括指令、选区、相关页、最近几轮对话、有效偏好和模板。请勿把登录信息写入模板。
+备份时请先关闭服务，保留源文件和整个数据目录。「导出全部记录」含私人聊天和旧版本，请谨慎分享。**本机 CLI 仍可能把内容发送到远端模型**，讲稿模式包含指令、选区、相关页、最近几轮对话、有效偏好和模板。文件工作台按[当前请求的范围](docs/canvas.md#模型能读到什么)提供内容。请勿把登录信息写入模板。
 
 ## 开发与验证
 

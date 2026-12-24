@@ -1,0 +1,504 @@
+"""One shared conversation, explicit read references and exactly one writable file per task."""
+
+import json
+import re
+import secrets
+import sqlite3
+import subprocess
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+
+import codex_client
+from document import asset, clean_text, packed
+from errors import ReaderError
+from file_store import StoredFile
+from preferences import Preferences, _now
+from templates import Templates
+from workspace_model import MAX_CONTEXT, capture, current_span, plan, prepare
+
+
+def choose_files():
+    """Only the native picker can grant additional paths. Never accept paths from HTTP."""
+    if sys.platform == "darwin":
+        command = [
+            "/usr/bin/osascript",
+            "-e",
+            """
+        set filesChosen to choose file with prompt "打开文档" with multiple selections allowed
+        set paths to {}
+        repeat with f in filesChosen
+            set p to POSIX path of f
+            if p contains linefeed or p contains return then error "invalid path"
+            set end of paths to p
+        end repeat
+        set AppleScript's text item delimiters to linefeed
+        return paths as text
+        """,
+        ]
+    else:
+        # Tk must own its main thread, independently of the HTTP worker.
+        command = [
+            sys.executable,
+            "-I",
+            "-X",
+            "utf8",
+            "-c",
+            """
+import json
+from tkinter import Tk, filedialog
+root = Tk()
+root.withdraw()
+root.attributes('-topmost', True)
+print(json.dumps(filedialog.askopenfilenames(parent=root, title="打开文档",
+    filetypes=[("Documents", "*.md *.markdown *.txt *.html *.htm *.pdf")])))
+""",
+        ]
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=300)
+        if result.returncode:
+            if b"(-128)" in result.stderr:
+                return []
+            raise OSError()
+        names = (
+            result.stdout.decode().splitlines()
+            if sys.platform == "darwin"
+            else json.loads(result.stdout)
+        )
+        return [Path(name) for name in names]
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        raise ReaderError(
+            "无法打开系统文件选择器。请在启动命令后指定文件路径。"
+        ) from exc
+
+
+class Workspace:
+    request_limit = 12_000_001  # UTF-8 manual source edits, up to 2M code points.
+
+    def __init__(self, paths, data_dir):
+        self.directory = data_dir
+        self.templates = Templates(data_dir / "prompts", workspace=True)
+        self.token = secrets.token_urlsafe(32)
+        self.lock = threading.RLock()
+        self.picker = threading.Lock()
+        self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="workspace")
+        self.docs = {}
+        self.chat = {}
+        self.jobs = {}
+        self.serial = 0
+        self.log = data_dir / "workspace.sqlite3"
+        with closing(sqlite3.connect(self.log)) as db, db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS messages (
+                    id TEXT PRIMARY KEY, document TEXT NOT NULL, payload TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+            """)
+            row = db.execute(
+                "SELECT value FROM settings WHERE name='approval'"
+            ).fetchone()
+            self.policy = (
+                row[0]
+                if row and row[0] in ("always", "outside", "never")
+                else "outside"
+            )
+        try:
+            for path in paths:
+                self.open_file(path)
+        except Exception:
+            self.close()
+            raise
+
+    def close(self):
+        self.pool.shutdown(wait=True)
+        for doc in self.docs.values():
+            doc.close()
+
+    def open_file(self, path):
+        path = path.expanduser().absolute()
+        source = path.resolve()
+        if any(source == d.path for d in self.docs.values()):
+            return
+        if any(source == d.output for d in self.docs.values()):
+            raise ReaderError(
+                "这个文件已是当前 PDF 的输出副本，请从原始 PDF 继续编辑。"
+            )
+        doc = StoredFile(path, self.directory)
+        if any(doc.output in (d.path, d.output) for d in self.docs.values()):
+            doc.close()
+            raise ReaderError("输出文件已在工作台中打开，无法同时编辑。")
+        self.docs[doc.doc_id] = doc
+        with closing(sqlite3.connect(self.log)) as db:
+            for k, body in db.execute(
+                "SELECT id,payload FROM messages WHERE document=?", (doc.doc_id,)
+            ):
+                self.chat[k] = json.loads(body)
+        self.serial += 1
+
+    def get(self, doc_id):
+        if not isinstance(doc_id, str) or doc_id not in self.docs:
+            raise ReaderError("请先打开目标文档。")
+        return self.docs[doc_id]
+
+    def label(self, doc):
+        """Disambiguate identical basenames in local tabs and write confirmations."""
+        others = [d.path for d in self.docs.values() if d is not doc]
+        parts = doc.path.parts
+        for n in range(1, len(parts) + 1):
+            if all(parts[-n:] != p.parts[-n:] for p in others):
+                return str(Path(*parts[-n:]))
+        return str(doc.path)
+
+    def document(self, boot):
+        values = {
+            "BOOT": packed(boot),
+            "STYLES": asset("workspace.css") + "\n" + asset("text_canvas.css"),
+            "SCRIPTS": asset("text_canvas.js") + "\n;\n" + asset("workspace.js"),
+        }
+        return re.sub(
+            r"\{\{([A-Z_]+)\}\}", lambda m: values[m[1]], asset("workspace.html")
+        ).encode()
+
+    def prompt_editor(self):
+        cfg = packed(dict(token=self.token, items=self.templates.entries()))
+        return asset("prompts.html").replace("{{CONFIG}}", cfg).encode()
+
+    def view(self, known=None):
+        with self.lock:
+            if known == str(self.serial):
+                return {"serial": self.serial}
+            documents = [
+                dict(
+                    documentId=d.doc_id,
+                    name=self.label(d),
+                    format=d.format,
+                    version=d.version,
+                    text=d.text,
+                    output=d.output.name,
+                    history=d.history(),
+                )
+                for d in self.docs.values()
+            ]
+            histories = {d["documentId"]: d["history"] for d in documents}
+
+            def public(item):
+                data = {k: v for k, v in item.items() if not k.startswith("_")}
+                data["target"] = current_span(
+                    item.get("_reserved", item.get("target")),
+                    histories[item["documentId"]],
+                )
+                return data
+
+            return dict(
+                serial=self.serial,
+                policy=self.policy,
+                documents=documents,
+                jobs=[public(j) for j in self.jobs.values()],
+                chat=[
+                    public(j)
+                    for j in sorted(self.chat.values(), key=lambda j: j["time"])
+                ],
+            )
+
+    @staticmethod
+    def check_base(doc, version):
+        if type(version) is not int or version != doc.version:
+            raise ReaderError("文档版本已变化，请核对最新正文后重试。")
+
+    def check_locks(self, doc, span=None, skip=None):
+        for j in self.jobs.values():
+            if (
+                j["id"] == skip
+                or j["documentId"] != doc.doc_id
+                or j["kind"] == "question"
+                or j["status"] == "error"
+            ):
+                continue
+            other = current_span(j.get("_reserved", j["target"]), doc.history())
+            if (
+                not other
+                or not span
+                or span.get("whole")
+                or other.get("whole")
+                or (span["start"] < other["end"] and span["end"] > other["start"])
+            ):
+                raise ReaderError(
+                    "目标与未完成的修订重叠。仍可提问，或先处理待确认的修改。"
+                )
+
+    def action(self, raw):
+        action = raw.get("action")
+        if action == "open":
+            if not self.picker.acquire(blocking=False):
+                raise ReaderError("文件选择器已打开。")
+            try:
+                paths = choose_files()
+                with self.lock:
+                    for path in paths:
+                        self.open_file(path)
+                return self.view()
+            finally:
+                self.picker.release()
+        with self.lock:
+            if action == "template":
+                return self.templates.edit(raw)
+            if action == "policy":
+                value = raw.get("policy")
+                if value not in ("always", "outside", "never"):
+                    raise ValueError("policy")
+                with closing(sqlite3.connect(self.log)) as db, db:
+                    db.execute(
+                        "INSERT OR REPLACE INTO settings VALUES('approval',?)", (value,)
+                    )
+                self.policy = value
+            elif action in ("edit", "restore"):
+                doc = self.get(raw.get("documentId"))
+                self.check_base(doc, raw.get("base"))
+                self.check_locks(doc)
+                if action == "restore":
+                    version = raw["version"]
+                    if type(version) is not int or not 0 <= version <= doc.version:
+                        raise ValueError("version")
+                    text = doc.at(version)
+                else:
+                    text = clean_text(raw.get("text"), 2_000_000, True)
+                doc.commit(doc.version, text, action)
+            elif action in ("confirm", "discard", "dismiss"):
+                job = self.jobs.get(raw.get("job"))
+                expected = "error" if action == "dismiss" else "preview"
+                if (
+                    not job
+                    or job["status"] != expected
+                    or raw.get("documentId", job["documentId"]) != job["documentId"]
+                ):
+                    raise ReaderError("该任务已处理，请核对当前状态。")
+                if action == "confirm":
+                    doc = self.get(job["documentId"])
+                    span = current_span(job["_reserved"], doc.history())
+                    if (
+                        not span
+                        or doc.text[span["start"] : span["end"]]
+                        != job["preview"]["before"]
+                    ):
+                        raise ReaderError("预览中的原文已变化，请放弃后重新提交。")
+                    self.write(job, doc, span, job["preview"]["after"])
+                else:
+                    del self.jobs[job["id"]]
+            elif action in ("send", "replace"):
+                self.submit(raw)
+            else:
+                raise ValueError("action")
+            self.serial += 1
+            return self.view()
+
+    def references(self, raw, doc):
+        refs = raw.get("refs", [])
+        if not isinstance(refs, list):
+            raise ValueError("refs")
+        data = []
+        seen = {doc.doc_id}
+        for ref in refs:
+            if not isinstance(ref, dict):
+                raise ValueError("reference")
+            other = self.get(ref.get("documentId"))
+            self.check_base(other, ref.get("version"))
+            if other.doc_id in seen:
+                raise ReaderError("请勿重复引用文件。")
+            seen.add(other.doc_id)
+            data.append(dict(name=other.name, text=other.text))
+        return data
+
+    def submit(self, raw):
+        doc = self.get(raw.get("documentId"))
+        jid = clean_text(raw.get("job"), 80)
+        existing = self.jobs.get(jid) or self.chat.get(jid)
+        if existing and existing["documentId"] == doc.doc_id:
+            return
+        with closing(sqlite3.connect(self.log)) as db:
+            if (
+                existing
+                or db.execute("SELECT 1 FROM messages WHERE id=?", (jid,)).fetchone()
+            ):
+                raise ReaderError("任务编号已用于其他文件，请重新提交。")
+        direct = raw["action"] == "replace"
+        if not direct:
+            self.check_base(doc, raw.get("base"))
+        instruction = (
+            "用回答替换原文" if direct else clean_text(raw.get("message"), 6000).strip()
+        )
+        revision = direct or instruction.startswith("Revise:")
+        if not instruction or (not direct and revision and not instruction[7:].strip()):
+            raise ReaderError("请填写问题或修改要求。")
+        view = raw.get("view", "preview")
+        if view not in ("preview", "source"):
+            raise ValueError("view")
+        parent = None
+        surroundings = None
+        if direct or raw.get("answerId") is not None:
+            item = self.chat.get(raw.get("answerId"))
+            if (
+                not item
+                or item["documentId"] != doc.doc_id
+                or item["kind"] == "replace"
+            ):
+                raise ReaderError("回答不属于这份文档。")
+            target = current_span(item.get("target"), doc.history())
+            # An earlier whole-file read grants no authority to resend the file.
+            if target and target.get("whole"):
+                target = None
+            quote = item["quote"]
+            view = item["view"]
+            if not direct:
+                excerpt = clean_text(
+                    raw.get("answerQuote") or item["answer"], MAX_CONTEXT
+                )
+                if excerpt not in item["answer"]:
+                    raise ReaderError("无法核对回答选段。")
+                parent = dict(
+                    answerExcerpt=excerpt,
+                    priorQuestion=item["instruction"],
+                    parentAnswer=item["answer"][:4500],
+                    originalPassage=quote,
+                )
+            if revision and not target:
+                raise ReaderError("没有有效的原文选区，请重新选择要替换的文字。")
+        else:
+            target, quote = capture(doc, raw)
+            if (
+                view == "preview"
+                and raw.get("scope") == "selection"
+                and (not target or doc.format == "html")
+            ):
+                surroundings = raw["selection"].get("surroundings")
+        if revision:
+            if not target:
+                raise ReaderError("请先选择能准确对应源码的文字或明确选择全文。")
+            self.check_locks(doc, target)
+        references = self.references(raw, doc)
+        kind = "replace" if direct else "revision" if revision else "question"
+        job = dict(
+            id=jid,
+            documentId=doc.doc_id,
+            kind=kind,
+            view=view,
+            instruction=instruction,
+            quote=quote,
+            target=target,
+            time=_now(),
+            refs=[self.label(self.get(r["documentId"])) for r in raw.get("refs", [])],
+            status="queued",
+            _policy=self.policy,
+        )
+        if direct:
+            edit = {"id": "selection", "text": raw.get("text")}
+            proposal = plan(doc, {"selection": target}, {"edits": [edit]}, view)
+            job["answer"] = edit["text"]
+            self.propose(job, doc, *proposal)
+            return
+        prefs = Preferences(self.directory / "preferences.json", doc.doc_id)
+        settings = prefs.state()
+        template, _ = self.templates.capture(kind, bool(parent), settings["enabled"])
+        prompt, allowed = prepare(
+            doc,
+            target,
+            quote,
+            view,
+            instruction,
+            references,
+            parent,
+            revision,
+            template,
+            settings,
+            surroundings=surroundings,
+        )
+        self.jobs[jid] = job
+        self.pool.submit(self.worker, job, prompt, allowed, prefs, settings)
+
+    def worker(self, job, prompt, allowed, prefs, settings):
+        revision = job["kind"] == "revision"
+        with self.lock:
+            job["status"] = "running"
+            self.serial += 1
+        try:
+            result = codex_client.run_codex(prompt, revision, settings["enabled"])
+            answer = clean_text(result["answer"], MAX_CONTEXT)
+            with self.lock:
+                doc = self.get(job["documentId"])
+                job["answer"] = answer
+                proposal = plan(doc, allowed, result, job["view"]) if revision else None
+                if proposal:
+                    self.propose(job, doc, *proposal)
+                else:
+                    self.finish(job)
+                self.serial += 1
+            if settings["enabled"]:
+                try:
+                    prefs.learn(
+                        {"message": job["instruction"]},
+                        result.get("signals", []),
+                        job["time"],
+                        submitted_rev=settings["rev"],
+                    )
+                except Exception as exc:
+                    print("偏好未更新", type(exc).__name__, flush=True)
+        except Exception as exc:
+            with self.lock:
+                job.update(
+                    status="error",
+                    error=str(exc)
+                    if isinstance(exc, ReaderError)
+                    else "未能处理本次修改，请检查返回格式和文件权限。",
+                )
+                self.serial += 1
+
+    def propose(self, job, doc, scope, span, text):
+        moved = current_span(span, doc.history())
+        if not moved:
+            raise ReaderError("原文已变化，未应用修改。")
+        self.check_locks(doc, moved, job["id"])
+        before = doc.text[moved["start"] : moved["end"]]
+        if before == text:
+            self.finish(job)
+            return
+        policies = (job["_policy"], self.policy)
+        if "always" in policies or ("outside" in policies and scope != "selection"):
+            job.update(
+                status="preview",
+                _reserved=moved,
+                preview=dict(before=before, after=text, scope=scope),
+            )
+            self.jobs[job["id"]] = job
+            return
+        self.write(job, doc, moved, text)
+
+    def write(self, job, doc, span, text):
+        self.check_locks(doc, span, job["id"])
+        a, b = span["start"], span["end"]
+        updated = doc.text[:a] + text + doc.text[b:]
+        doc.commit(
+            span["version"],
+            updated,
+            job["kind"],
+            span=dict(start=a, end=b, length=len(text)),
+        )
+        job["version"] = doc.version
+        self.finish(job)
+
+    def finish(self, job):
+        entry = {
+            k: v for k, v in job.items() if not k.startswith("_") and k != "preview"
+        }
+        entry["status"] = "done"
+        try:
+            with closing(sqlite3.connect(self.log)) as db, db:
+                db.execute(
+                    "INSERT INTO messages VALUES(?,?,?)",
+                    (job["id"], job["documentId"], packed(entry)),
+                )
+        except sqlite3.Error:
+            # The file has its own durable version. Never offer to apply it twice.
+            entry["warning"] = "本条对话未能写入历史库，关闭工作台前请复制保存。"
+        self.chat[job["id"]] = entry
+        self.jobs.pop(job["id"], None)

@@ -55,7 +55,10 @@ class Startup(unittest.TestCase):
     def test_reopen_custom_file(self):
         self.reopen(demo=False)
 
-    def reopen(self, demo):
+    def test_reopen_workspace(self):
+        self.reopen(demo=False, workspace=True)
+
+    def reopen(self, demo, workspace=False):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         cwd = Path(tmp.name)
@@ -78,6 +81,9 @@ class Startup(unittest.TestCase):
                     shutil.copy2(path, dest)
         source = cwd / "我的 讲稿.json"
         source.write_bytes((app / "examples" / "demo.json").read_bytes())
+        if workspace:
+            source = cwd / "我的 文档.md"
+            source.write_text("工作台启动测试", encoding="utf-8")
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
@@ -102,6 +108,8 @@ class Startup(unittest.TestCase):
         original = key.read_bytes()
         if os.name == "nt":
             launcher = app / ("examples/start-demo.cmd" if demo else "start-reader.cmd")
+            if workspace:
+                launcher = app / "open-workspace.cmd"
             cmd = subprocess.list2cmdline(
                 [str(launcher), *args] if demo else [str(launcher), *direct]
             )
@@ -112,6 +120,8 @@ class Startup(unittest.TestCase):
                 if demo
                 else [str(app / "启动工作台.command"), *direct]
             )
+            if workspace:
+                command = [str(app / "open-workspace.command"), *direct]
         else:
             command = [sys.executable, str(app / "reader.py"), *direct]
         reopened = subprocess.run(
@@ -137,5 +147,6 @@ class Startup(unittest.TestCase):
         cookie = reply.headers["Set-Cookie"].split(";")[0]
         conn.request("GET", "/", headers={"Cookie": cookie})
         body = conn.getresponse().read().decode()
-        self.assertIn("两块样品，先测哪一块？" if demo else "从一个选区开始", body)
+        expected = "两块样品，先测哪一块？" if demo else "从一个选区开始"
+        self.assertIn("工作台启动测试" if workspace else expected, body)
         self.assertFalse(key.exists())
