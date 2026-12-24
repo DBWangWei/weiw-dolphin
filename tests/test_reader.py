@@ -122,8 +122,9 @@ class Workbench(unittest.TestCase):
         self.assertEqual(state["blocks"]["c"], "ABC 和 ABCD")
         self.assertEqual(load_document(self.reader.output)["a"]["text"], "DEF 与 ABC")
         self.assertEqual(load_document(self.source), self.info)
-        self.assertNotIn(self.reader.token, self.reader.output.read_text())
-        self.assertNotIn("ABC 与 ABC", self.reader.output.read_text())
+        content = self.reader.output.read_text(encoding="utf-8")
+        self.assertNotIn(self.reader.token, content)
+        self.assertNotIn("ABC 与 ABC", content)
         self.assertEqual(
             self.reader.action(dict(action="undo", base=1))["blocks"],
             {k: v["text"] for k, v in self.info.items()},
@@ -333,7 +334,7 @@ class Workbench(unittest.TestCase):
         )
         reader = Reader(path, self.directory)
         self.addCleanup(reader.close)
-        content = reader.output.read_text()
+        content = reader.output.read_text(encoding="utf-8")
         self.assertNotIn("window.hijack()", content)
         self.assertNotIn("<img src=x>", content)
         self.assertNotIn("PRIVATE_DATA", content)

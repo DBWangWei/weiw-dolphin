@@ -6,7 +6,6 @@ weak signals require three observations within one document.
 """
 
 import copy
-import fcntl
 import hashlib
 import json
 import os
@@ -19,6 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from errors import ReaderError
+from file_lock import exclusive_lock
 from scope import broad_instruction
 
 
@@ -505,8 +505,7 @@ class Preferences:
     def locked(self):
         # Advisory lock serializes readers sharing one global preferences file.
         with self.lockfile.open("a+b") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
-            try:
+            with exclusive_lock(f):
                 try:
                     data = json.loads(self.path.read_text(encoding="utf-8"))
                     if (
@@ -559,8 +558,6 @@ class Preferences:
                     finally:
                         if tmp is not None and tmp.exists():
                             tmp.unlink()
-            finally:
-                fcntl.flock(f, fcntl.LOCK_UN)
 
     def state(self):
         with self.locked() as (data, d):

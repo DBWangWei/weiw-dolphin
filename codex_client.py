@@ -12,15 +12,58 @@ from document import clean_text, packed
 from errors import ReaderError
 from preferences import Preferences, signal_schema
 
+WINDOWS = sys.platform == "win32"
+
 
 def codex_home():
-    for name in (".codexpro", ".codex-pro", ".codex"):
-        d = Path.home() / name
-        if (d / "config.toml").is_file():
-            return d
+    if os.environ.get("CODEX_HOME"):
+        path = Path(os.environ["CODEX_HOME"])
+        if not path.is_absolute() or not path.is_dir():
+            raise ReaderError("请将 CODEX_HOME 设为已存在的 Codex 配置目录的绝对路径。")
+        return path
+    homes = [Path.home() / name for name in (".codexpro", ".codex-pro", ".codex")]
+    for marker in ("config.toml", "auth.json"):
+        for path in homes:
+            if (path / marker).is_file():
+                return path
+    # A default profile can delegate credentials to the OS keyring.
+    if homes[-1].is_dir():
+        return homes[-1]
     raise ReaderError(
-        "找不到 Codex Pro 配置。请检查 ~/.codexpro 、~/.codex-pro 或 ~/.codex。"
+        "找不到 Codex 配置。请先在终端运行 codex login，或设置 CODEX_HOME。"
     )
+
+
+def _stop(proc, env):
+    if WINDOWS:
+        # npm's Node entry point spawns the native CLI. Stop both processes.
+        try:
+            subprocess.run(
+                [
+                    str(Path(env["SYSTEMROOT"]) / "System32" / "taskkill.exe"),
+                    "/PID",
+                    str(proc.pid),
+                    "/T",
+                    "/F",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+        except (KeyError, OSError, subprocess.TimeoutExpired):
+            pass
+        if proc.poll() is None:
+            proc.kill()
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    try:
+        proc.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        # A surviving child may still hold a pipe after its parent has exited.
+        pass
 
 
 def _invoke(args, tmp, env, prompt):
@@ -31,16 +74,12 @@ def _invoke(args, tmp, env, prompt):
         stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
-        start_new_session=True,
+        start_new_session=not WINDOWS,
     )
     try:
         _, err = proc.communicate(prompt.encode("utf-8"), timeout=150)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        proc.communicate()
+        _stop(proc, env)
         raise ReaderError("Codex 等待超时，请稍后重试。")
     return proc.returncode, err
 
@@ -63,14 +102,32 @@ def _launch(args, tmp, env, prompt):
     return code, err
 
 
-def run_codex(prompt, revision, learn=False):
+def _environment():
     env = {
         "HOME": str(Path.home()),
-        "PATH": "/usr/local/bin:/opt/homebrew/bin:"
-        + os.environ.get("PATH", "/usr/bin:/bin"),
+        "PATH": os.environ.get("PATH", os.defpath),
         "CODEX_HOME": str(codex_home()),
         "LANG": "en_US.UTF-8",
     }
+    if WINDOWS:
+        for key in (
+            "SYSTEMROOT",
+            "WINDIR",
+            "COMSPEC",
+            "PATHEXT",
+            "USERNAME",
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "TEMP",
+            "TMP",
+        ):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        if "APPDATA" in env:
+            env["PATH"] += os.pathsep + str(Path(env["APPDATA"]) / "npm")
+    else:
+        env["PATH"] = "/usr/local/bin:/opt/homebrew/bin:" + env["PATH"]
     for key in (
         "USER",
         "LOGNAME",
@@ -85,9 +142,39 @@ def run_codex(prompt, revision, learn=False):
     ):
         if key in os.environ:
             env[key] = os.environ[key]
-    cli = shutil.which("codex", path=env["PATH"])
-    if cli is None:
+    return env
+
+
+def _command(env):
+    if not WINDOWS:
+        cli = shutil.which("codex", path=env["PATH"])
+        if cli:
+            return [cli]
         raise ReaderError("未找到 Codex CLI。请确认终端可以运行 codex。")
+
+    # Only search absolute PATH entries. Older Windows versions of shutil.which
+    # implicitly look in the current directory before the supplied PATH.
+    paths = [Path(p.strip('"')) for p in env["PATH"].split(os.pathsep)]
+    paths = [p for p in paths if p.is_absolute()]
+    for folder in paths:
+        exe = folder / "codex.exe"
+        if exe.is_file():
+            return [str(exe)]
+        # Bypass cmd.exe so quoting in -c options and paths survives unchanged.
+        entry = folder / "node_modules" / "@openai" / "codex" / "bin" / "codex.js"
+        if (folder / "codex.cmd").is_file() and entry.is_file():
+            for base in [folder, *paths]:
+                node = base / "node.exe"
+                if node.is_file():
+                    return [str(node), str(entry)]
+    raise ReaderError(
+        "未找到 Codex CLI。请将 codex.exe 加入 PATH，或用 npm 全局安装 @openai/codex 并确保能运行 node.exe。"
+    )
+
+
+def run_codex(prompt, revision, learn=False):
+    env = _environment()
+    cli = _command(env)
 
     def obj(props):
         return {
@@ -106,9 +193,9 @@ def run_codex(prompt, revision, learn=False):
     with tempfile.TemporaryDirectory(prefix="reader-") as tmp:
         schema = Path(tmp) / "reply.json"
         last = Path(tmp) / "last.json"
-        schema.write_text(json.dumps(obj(props)))
+        schema.write_text(json.dumps(obj(props)), encoding="utf-8")
         args = [
-            cli,
+            *cli,
             "-c",
             'approval_policy="never"',
             "-c",
@@ -156,9 +243,15 @@ def run_codex(prompt, revision, learn=False):
                     "本机 Node 与 Codex CLI 架构不匹配。请在原生终端中重装相应架构的 Codex CLI。"
                 )
             if "sign in" in diag or "unauthorized" in diag or "401" in diag:
+                if WINDOWS:
+                    raise ReaderError(
+                        "Codex 登录已失效。请在 PowerShell 中设置 $env:CODEX_HOME 为当前配置目录（"
+                        + env["CODEX_HOME"]
+                        + "），再运行 codex login。"
+                    )
                 raise ReaderError(
                     'Codex 登录已失效。请在终端运行 CODEX_HOME="'
-                    + str(codex_home())
+                    + env["CODEX_HOME"]
                     + '" codex login。'
                 )
             if "usage limit" in diag or "429" in diag:

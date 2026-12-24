@@ -1,15 +1,16 @@
 """Local launch, authenticated HTTP API and asynchronous document operations."""
 
 import argparse
-import fcntl
 import hashlib
 import http.client
 import json
 import os
 import secrets
 import subprocess
+import sys
 import threading
 import time
+import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime as _JournalClock
 from http.cookies import SimpleCookie
@@ -29,6 +30,7 @@ from document import (
     validate_changes,
 )
 from errors import ReaderError
+from file_lock import acquire_lock, release_lock
 from history import Conflict, Journal
 from preferences import Preferences, _now
 from ranges import (
@@ -44,7 +46,27 @@ from scope import check_scope
 from templates import Templates
 
 PORT = 45683
-APPDATA = Path.home() / "Library" / "Application Support" / "WeiW Reader Standalone"
+
+
+def default_data_dir():
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    else:
+        base = Path.home() / "Library" / "Application Support"
+    return base / "WeiW Reader Standalone"
+
+
+def open_browser(link):
+    try:
+        if sys.platform == "win32":
+            os.startfile(link)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["/usr/bin/open", link])
+        else:
+            return webbrowser.open(link)
+        return True
+    except (OSError, webbrowser.Error):
+        return False
 
 
 def parse_input(raw, blocks, info):
@@ -102,12 +124,16 @@ class Reader:
         self.doc_id = document_id(source, self.info)
         doc = data_dir / "documents" / self.doc_id
         doc.mkdir(exist_ok=True, parents=True)
-        self._lease = (doc / "reader.lock").open("a")
+        self._lease = (doc / "reader.lock").open("a+b")
         try:
-            fcntl.flock(self._lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            acquire_lock(self._lease, blocking=False)
+        except OSError as exc:
             self._lease.close()
-            raise ReaderError("这份讲稿已在另一个进程中打开。请使用原窗口。")
+            if isinstance(exc, BlockingIOError):
+                raise ReaderError(
+                    "这份讲稿已在另一个进程中打开。请使用原窗口。"
+                ) from exc
+            raise
         self.output = doc / "latest.html"
         self.prefs = Preferences(data_dir / "preferences.json", self.doc_id)
         self.pref_error = ""
@@ -129,7 +155,11 @@ class Reader:
 
     def close(self):
         self.pool.shutdown(wait=True)
-        self._lease.close()
+        if not self._lease.closed:
+            try:
+                release_lock(self._lease)
+            finally:
+                self._lease.close()
 
     def document(self, boot):
         return render_document(self.info, boot)
@@ -483,6 +513,12 @@ class Reader:
             return self.view()
 
 
+class ReaderServer(ThreadingHTTPServer):
+    # Windows SO_REUSEADDR allows a second listener on an active port.
+    # A second launch must instead check /identity on the running instance.
+    allow_reuse_address = sys.platform != "win32"
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "WeiW-Reader"
 
@@ -589,7 +625,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():
             return self.reply(
                 403,
-                '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>打开讲稿对话</title><main style="font:18px/1.8 system-ui;margin:15vh auto;max-width:36em;padding:1em;color:#183a54"><h2>重新打开讲稿对话</h2>请在 Finder 中双击<b>启动工作台.command</b>，使用自动打开的浏览器窗口。</main></html>'.encode(
+                '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>打开讲稿对话</title><main style="font:18px/1.8 system-ui;margin:15vh auto;max-width:36em;padding:1em;color:#183a54"><h2>重新打开讲稿对话</h2>请用原来的启动器或命令重新打开这份讲稿，使用新打开的浏览器窗口。</main></html>'.encode(
                     "utf-8"
                 ),
                 "text/html; charset=utf-8",
@@ -631,24 +667,45 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(500, {"error": "本地服务出现错误。请刷新页面核对最新版本。"})
 
 
-def main():
+def parse_args(argv=None):
     opt = argparse.ArgumentParser()
-    opt.add_argument(
+    inputs = opt.add_mutually_exclusive_group()
+    inputs.add_argument(
         "source",
         nargs="?",
         type=Path,
-        default=ROOT / "examples" / "demo.json",
         help="讲稿 JSON 或含 readerBlocks 的 HTML",
     )
+    inputs.add_argument(
+        "--demo", action="store_true", help="打开五页示例，单独保存数据"
+    )
     opt.add_argument("--no-open", action="store_true")
-    opt.add_argument("--port", type=int, default=PORT)
-    opt.add_argument("--data-dir", type=Path, default=APPDATA)
-    args = opt.parse_args()
-    os.umask(0o077)
-    args.data_dir = args.data_dir.expanduser().resolve()
-    args.data_dir.mkdir(exist_ok=True, parents=True, mode=0o700)
+    opt.add_argument("--port", type=int)
+    opt.add_argument("--data-dir", type=Path)
+    args = opt.parse_args(argv)
+    if args.source is None:
+        args.source = (
+            ROOT
+            / "examples"
+            / ("model-disagreement.json" if args.demo else "demo.json")
+        )
+    if args.port is None:
+        args.port = 45685 if args.demo else PORT
     if not 1 <= args.port <= 65535:
         opt.error("端口应为 1–65535")
+    if args.data_dir is None:
+        args.data_dir = default_data_dir()
+        if args.demo:
+            args.data_dir /= "Demo"
+    return args
+
+
+def main():
+    args = parse_args()
+    if sys.platform != "win32":
+        os.umask(0o077)
+    args.data_dir = args.data_dir.expanduser().resolve()
+    args.data_dir.mkdir(exist_ok=True, parents=True, mode=0o700)
     source = args.source.expanduser().resolve()
     try:
         identity = hashlib.sha256(
@@ -665,15 +722,12 @@ def main():
         entry = secrets.token_urlsafe(32)
         atomic_write(keyfile, entry.encode())
         print("在浏览器中打开", url, flush=True)
-        if args.no_open:
-            print(
-                "一次性入口（3 分钟有效，请勿转发）", url + "start/" + entry, flush=True
-            )
-        else:
-            subprocess.Popen(["/usr/bin/open", url + "start/" + entry])
+        link = url + "start/" + entry
+        if args.no_open or not open_browser(link):
+            print("一次性入口（3 分钟有效，请勿转发）", link, flush=True)
 
     try:
-        httpd = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+        httpd = ReaderServer(("127.0.0.1", args.port), Handler)
     except OSError:
         try:
             local = http.client.HTTPConnection("127.0.0.1", args.port, timeout=2)

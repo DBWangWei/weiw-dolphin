@@ -1,6 +1,7 @@
 """Preference inference, persistence and ordering tests using isolated files."""
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -97,7 +98,8 @@ class PreferenceTests(unittest.TestCase):
         )
         self.assertEqual(self.active()["回答语言"], "英文")
         self.assertEqual(self.active(Preferences(self.f, "b"))["回答语言"], "中文")
-        self.assertEqual(self.f.stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":
+            self.assertEqual(self.f.stat().st_mode & 0o777, 0o600)
 
     def test_capitals(self):
         self.learn("以后把 Pa 统一译为“帕斯卡”。以后把 pA 统一译为“皮安”。")
@@ -140,12 +142,12 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual(self.active()["回答语言"], "中文")
 
     def test_corrupt(self):
-        data = json.loads(self.f.read_text())
+        data = json.loads(self.f.read_text(encoding="utf-8"))
         data["global"] = [{}]
         self.f.write_text(json.dumps(data))
         with self.assertRaises(ReaderError):
             self.b.state()
-        self.assertEqual(json.loads(self.f.read_text()), data)
+        self.assertEqual(json.loads(self.f.read_text(encoding="utf-8")), data)
 
     def test_manual(self):
         stale = self.b.state()["rev"]

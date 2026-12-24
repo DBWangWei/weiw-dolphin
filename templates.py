@@ -1,11 +1,11 @@
 """Editable prompt fragments. Template text is never executed or interpolated."""
 
-import fcntl
 import hashlib
 from contextlib import contextmanager
 
 from document import ROOT, atomic_write, clean_text, packed
 from errors import ReaderError
+from file_lock import exclusive_lock
 
 MODES = {
     "common": "通用规则",
@@ -27,8 +27,7 @@ class Templates:
 
     @contextmanager
     def _locked(self):
-        with (self.directory / ".lock").open("a") as f:
-            fcntl.flock(f, fcntl.LOCK_EX)
+        with (self.directory / ".lock").open("a+b") as f, exclusive_lock(f):
             yield
 
     def _entry(self, name):
