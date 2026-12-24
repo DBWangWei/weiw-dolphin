@@ -421,7 +421,12 @@ class Reader:
                 if settings["enabled"]:
                     # Preferences are supplementary. A failure must not undo a committed revision.
                     try:
-                        self.prefs.learn(job["request"], signals, stamp)
+                        self.prefs.learn(
+                            job["request"],
+                            signals,
+                            stamp,
+                            submitted_rev=settings["rev"],
+                        )
                         self.pref_error = ""
                     except Exception as exc:
                         print("偏好未更新", type(exc).__name__, flush=True)

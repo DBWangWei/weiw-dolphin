@@ -11,10 +11,11 @@ import json
 import os
 import re
 import tempfile
+import threading
 import unicodedata
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from errors import ReaderError
@@ -448,8 +449,20 @@ def _token(x):
     return _digest(*_slot(x), _canonical(x["kind"], x["value"]))
 
 
+_clock_lock = threading.Lock()
+_last_stamp = datetime.min.replace(tzinfo=timezone.utc)
+
+
 def _now():
-    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+    # Windows can return the same wall time for distinct submissions. Keep their
+    # order even when the later model response arrives first.
+    global _last_stamp
+    with _clock_lock:
+        now = datetime.now(timezone.utc)
+        if now <= _last_stamp:
+            now = _last_stamp + timedelta(microseconds=1)
+        _last_stamp = now
+        return now.isoformat(timespec="microseconds")
 
 
 class Preferences:
@@ -490,6 +503,8 @@ class Preferences:
 
         check(data["global"], "global")
         if not isinstance(data.get("barrier", ""), str):
+            raise TypeError()
+        if type(data.get("barrier_rev", 0)) is not int:
             raise TypeError()
         for d in data["documents"].values():
             if (
@@ -586,6 +601,7 @@ class Preferences:
             if action == "toggle" and type(raw.get("enabled")) is bool:
                 data["enabled"] = raw["enabled"]
                 data["barrier"] = now
+                data["barrier_rev"] = data["rev"] + 1
                 return
             x = raw.get("item", {})
             if not isinstance(x, dict):
@@ -625,6 +641,7 @@ class Preferences:
                 d["ignored"].append(_token(old))
                 d["pending"] = [p for p in d["pending"] if _slot(p) != _slot(old)]
                 data["barrier"] = now
+                data["barrier_rev"] = data["rev"] + 1
             if action == "put":
                 arr = data["global"] if y["scope"] == "global" else d["items"]
                 collision = next((p for p in arr if _slot(p) == _slot(y)), None)
@@ -648,8 +665,15 @@ class Preferences:
                 d["pending"] = [p for p in d["pending"] if _slot(p) != _slot(y)]
                 d["ignored"] = [h for h in d["ignored"] if h != _token(y)]
 
-    def _merge(self, data, d, candidates, stamp):
-        if not data["enabled"] or stamp < data.get("barrier", ""):
+    def _merge(self, data, d, candidates, stamp, submitted_rev=None):
+        if not data["enabled"]:
+            return
+        # Live requests carry a snapshot revision shared by all reader processes.
+        # Historical imports and older clients only have a timestamp.
+        if submitted_rev is not None and "barrier_rev" in data:
+            if submitted_rev < data["barrier_rev"]:
+                return
+        elif stamp <= data.get("barrier", ""):
             return
         for c in candidates:
             arr = data["global"] if c["scope"] == "global" else d["items"]
@@ -738,10 +762,10 @@ class Preferences:
                 self._merge(data, d, _signals(msg), stamp)
             d["imported"] = True
 
-    def learn(self, request, proposals, stamp):
+    def learn(self, request, proposals, stamp, *, submitted_rev=None):
         if request.get("direct"):
             return
         candidates = _signals(request["message"], proposals)
         if candidates:
             with self.locked() as (data, d):
-                self._merge(data, d, candidates, stamp)
+                self._merge(data, d, candidates, stamp, submitted_rev)

@@ -4,7 +4,9 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from errors import ReaderError
 from preferences import Preferences, _now, _signals
@@ -116,6 +118,28 @@ class PreferenceTests(unittest.TestCase):
         self.change(op="remove", id=self.b.state()["items"][0]["id"])
         self.learn("以后用英文回答", a)
         self.assertFalse(self.active())
+
+    def test_same_clock_tick_preserves_submission_order(self):
+        with patch("preferences.datetime") as clock:
+            clock.now.return_value = datetime.now(timezone.utc)
+            first, second = _now(), _now()
+        self.assertLess(first, second)
+        self.learn("以后用中文回答", second)
+        self.learn("以后用英文回答", first)
+        self.assertEqual(self.active(), {"回答语言": "中文"})
+
+    def test_same_time_across_readers_respects_manual_deletion(self):
+        self.learn("以后用英文回答")
+        other = Preferences(self.f, "other")
+        before = other.state()["rev"]
+        stamp = _now()
+        with patch("preferences._now", return_value=stamp):
+            self.change(op="remove", id=self.b.state()["items"][0]["id"])
+        request = {"message": "以后用英文回答"}
+        other.learn(request, [], stamp, submitted_rev=before)
+        self.assertFalse(self.active())
+        other.learn(request, [], stamp, submitted_rev=other.state()["rev"])
+        self.assertEqual(self.active(), {"回答语言": "英文"})
 
     def test_repeat(self):
         for i in range(2):
