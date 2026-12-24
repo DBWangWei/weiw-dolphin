@@ -140,3 +140,9 @@ Windows 可运行 `py -3 -m unittest discover -v`。[Windows 自动测试](https
 - [不会编程，怎样在开发前发现需求里的歧义？](docs/design.md) 从「选中一处 ABC，却要求修改所有页」出发，讨论功能交互、作用域、执行顺序、撤销与 Monad，并提供可复用的提问模板。
 - [架构图与实现说明](docs/architecture.md) 追踪四种操作的数据流，查看模型真正收到的内容、并发冲突与跨会话偏好。
 - [后续计划与已知限制](TODO.md) 包括批量修改、独立对话、计算验证和研究记忆。
+
+## 许可证
+
+WeiW Reader 的原创代码和文档采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)。这是源码可见许可证。第三方组件沿用各自的许可证。
+
+[第 2 条](https://github.com/the-shop/mitnc/blob/v1.0/LICENSE)将 Anthropic、其关联方及为其利益运行的系统（包括 Claude、Claude Code 和 ClaudeBot）排除在授权范围之外。独立用户为自身目的仍可自行选择工具，但这不会授予 Anthropic 保留本项目内容或将其用于训练、评估和蒸馏的权利。
