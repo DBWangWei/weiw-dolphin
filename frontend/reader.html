@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WeiW Reader</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --content-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --primary: #143039;
+      --card-fg: #25383d;
+      --muted-fg: #5d7076;
+      --border: #dce4e3;
+      --info: #245e89;
+      --teal: #007661;
+      --card: #fff;
+      --secondary: #eff4f3;
+      --paper: #fbfaf7;
+      --pad: clamp(22px, 4vw, 72px);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --primary: #e2edec;
+        --card-fg: #dae2e2;
+        --muted-fg: #a6b8b9;
+        --border: #36464b;
+        --info: #98c7ee;
+        --teal: #65d7bc;
+        --card: #192528;
+        --secondary: #27383b;
+        --paper: #121c1f;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    .slide { scroll-margin-top: 72px; }
+    body {
+      font-family: var(--content-font);
+      background: var(--paper);
+      color: var(--card-fg);
+      margin: 0;
+    }
+    button, select, textarea, input {
+      font: inherit;
+      color: inherit;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+    }
+    button, select, summary { cursor: pointer; }
+    button:disabled { cursor: default; opacity: .4; }
+    :focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; }
+    ::selection { background: #69cbb867; }
+    .split { flex: 1; }
+
+    #toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      background: var(--card);
+      border-bottom: 1px solid var(--border);
+    }
+    .row, .wordmark, .row button {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      white-space: nowrap;
+    }
+    .row { padding: 13px var(--pad); font-size: 14px; }
+    .wordmark {
+      color: var(--primary);
+      font-weight: 700;
+      font-size: 17px;
+      letter-spacing: -.45px;
+      margin-right: 14px;
+    }
+    .wordmark svg { width: 29px; height: 29px; color: var(--teal); }
+    .row button, .row select {
+      height: 34px;
+      padding: 0 9px;
+      min-width: 32px;
+      justify-content: center;
+    }
+    .row button:not(:disabled):hover, .row select:hover { background: var(--secondary); }
+    .row button svg {
+      width: 17px;
+      height: 17px;
+      fill: none;
+      stroke: currentColor;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-width: 1.7;
+    }
+    #prev, #next { padding-inline: 6px; border-color: transparent; }
+    #pageMenu { width: clamp(140px, 20vw, 270px); text-overflow: ellipsis; }
+    #pageStatus { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted-fg); }
+    .shell { padding-inline: var(--pad); }
+    #readerContent { max-width: 780px; margin: 0 auto; }
+    #readerContent .slide {
+      padding: clamp(30px, 4vw, 64px) 0 clamp(38px, 4.6vw, 72px);
+      border-bottom: 1px solid var(--border);
+    }
+    #readerContent .slide:last-child { border: 0; min-height: calc(100dvh - 60px); }
+    .folio {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 13px;
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+      color: var(--teal);
+      margin-bottom: 16px;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .folio::before {
+      content: "";
+      width: 24px;
+      height: 2px;
+      background: currentColor;
+    }
+    #readerContent h2 {
+      color: var(--primary);
+      font-weight: 670;
+      font-size: clamp(23px, 2.2vw, 34px);
+      line-height: 1.43;
+      margin: 0 0 .72em;
+      text-wrap: balance;
+    }
+    #readerContent p {
+      margin: 0 0 1em;
+      font-size: clamp(17px, 1.3vw, 20px);
+      line-height: 1.95;
+      text-wrap: pretty;
+    }
+    #readerContent p:last-child { margin-bottom: 0; }
+    #readerContent [data-bid] {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    #readerContent .emptyText { display: none; }
+
+    @media (max-width: 1060px) {
+      .wordmark span, #pageStatus { display: none; }
+      .wordmark { margin-right: 2px; }
+    }
+    @media (max-width: 680px) {
+      .row .navText { display: none; }
+      .row { padding: 10px; gap: 4px; }
+      .row button { padding-inline: 6px; }
+      .wordmark { display: none; }
+      #pageMenu { width: min(36vw, 170px); }
+    }
+    @media print {
+      :root { color-scheme: light; --primary: #111; --card-fg: #222; --teal: #16473e; }
+      body { background: white; }
+      #toolbar { display: none; }
+      .shell { padding: 0; }
+      #readerContent .slide, #readerContent .slide:last-child {
+        padding: 0; min-height: 0; border: 0;
+      }
+      .slide + .slide { break-before: page; }
+      .folio, h2 { break-after: avoid; }
+      #readerContent p { font-size: 12pt; widows: 2; orphans: 2; }
+    }
+  </style>
+  <style id="dockStyles" data-workshop>{{DOCK_CSS}}</style>
+</head>
+<body>
+  <nav id="toolbar" aria-label="阅读工具">
+    <div class="row">
+      <div class="wordmark" aria-label="WeiW Reader">
+        <svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2">
+          <path d="M3 6l13 4 13-4v18l-13 4-13-4zM16 10v18"/>
+          <path d="M7 2.5l9 3 9-3" stroke-linecap="round"/>
+        </svg>
+        <span>WeiW Reader</span>
+      </div>
+      <button id="prev" title="上一页" aria-label="上一页"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+      <select id="pageMenu" aria-label="跳转到指定页"></select>
+      <button id="next" title="下一页" aria-label="下一页"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+      <span id="pageStatus"></span>
+      <span class="split"></span>
+      <button id="annotationSave" title="导出离线 HTML，仅包含当前版本正文" aria-label="导出离线 HTML">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span class="navText">导出</span>
+      </button>
+      <button id="readerPrint" title="打印文档" aria-label="打印文档">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zm11-3h1"/></svg><span class="navText">打印</span>
+      </button>
+      <button id="openDock" data-workshop aria-pressed="false" title="Codex 对话与修订" aria-label="Codex 对话与修订">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2zM7 9h9M7 13h6"/></svg><span class="navText">对话</span>
+      </button>
+    </div>
+  </nav>
+  <main class="shell" aria-label="文档正文">
+    <article id="readerContent"></article>
+  </main>
+  {{PANEL}}
+  <script type="application/json" id="readerBlocks">{{READER_BLOCKS}}</script>
+  <script type="application/json" id="localSnapshot">{{LOCAL_SNAPSHOT}}</script>
+  <script>
+    (() => {
+      'use strict';
+      const get = id => document.getElementById(id);
+      const info = JSON.parse(get('readerBlocks').textContent);
+      const snapshot = get('localSnapshot');
+      const state = JSON.parse(snapshot.textContent);
+      snapshot.remove();
+
+      const menu = get('pageMenu');
+      const content = get('readerContent');
+      const elements = new Map();
+      const byPage = new Map();
+
+      // Preserve manifest order. The menu index is distinct from the source page number.
+      function addPage(number) {
+        const section = document.createElement('section');
+        section.className = 'slide';
+        section.id = 's' + String(number).padStart(2, '0');
+        section.setAttribute('aria-label', '第 ' + number + ' 页');
+        const folio = document.createElement('div');
+        folio.className = 'folio';
+        folio.textContent = '第 ' + number + ' 页';
+        const text = document.createElement('div');
+        text.className = 'speech';
+        section.append(folio, text);
+        content.append(section);
+        const option = new Option(folio.textContent, String(number - 1));
+        menu.add(option);
+        byPage.set(number, { section, text, option, label: folio.textContent });
+      }
+      for (const [id, block] of Object.entries(info)) {
+        if (!byPage.has(block.page)) addPage(block.page);
+        const page = byPage.get(block.page);
+        const el = document.createElement(block.group.endsWith('heading') ? 'h2' : 'p');
+        el.dataset.bid = id;
+        page.text.append(el);
+        elements.set(id, el);
+      }
+      const pages = Array.from(byPage.values());
+
+      function show(blocks = {}) {
+        for (const [id, el] of elements) {
+          const text = Object.hasOwn(blocks, id) ? blocks[id] : info[id].text;
+          if (el.textContent !== text) el.textContent = text;
+          el.classList.toggle('emptyText', text.length === 0);
+        }
+        for (const page of pages) {
+          const heading = page.text.querySelector('h2:not(.emptyText)')?.textContent.trim();
+          page.option.text = heading ? page.label + '　' + heading : page.label;
+        }
+        const title = content.querySelector('h2:not(.emptyText)')?.textContent.trim();
+        document.title = title ? title + ' · WeiW Reader' : 'WeiW Reader';
+      }
+
+      function markPage(index) {
+        menu.selectedIndex = index;
+        get('prev').disabled = index <= 0;
+        get('next').disabled = index >= pages.length - 1;
+      }
+      function jump(index) {
+        if (!pages[index]) return;
+        pages[index].section.scrollIntoView({ block: 'start' });
+        markPage(index);
+      }
+      let pending = false;
+      function trackPage() {
+        if (pending) return;
+        pending = true;
+        requestAnimationFrame(() => {
+          pending = false;
+          const limit = get('toolbar').getBoundingClientRect().bottom + 20;
+          let low = 0;
+          let high = pages.length;
+          while (high - low > 1) {
+            const middle = Math.floor((low + high) / 2);
+            if (pages[middle].section.getBoundingClientRect().top <= limit) low = middle;
+            else high = middle;
+          }
+          if (low !== menu.selectedIndex) markPage(low);
+        });
+      }
+
+      // Export just the rendered article and its reading styles. No runtime, credentials,
+      // private preferences, original block data, or message history belong in this copy.
+      function exportDocument() {
+        const copy = document.documentElement.cloneNode(true);
+        copy.removeAttribute('class');
+        copy.querySelectorAll('[data-workshop], #toolbar, script, .emptyText').forEach(el => el.remove());
+        copy.querySelectorAll('.justChanged').forEach(el => el.classList.remove('justChanged'));
+        const blob = new Blob(['<!doctype html>\n', copy.outerHTML], { type: 'text/html;charset=utf-8' });
+        const link = document.createElement('a');
+        link.download = 'weiw-reader-v' + window.workshop.state.version + '.html';
+        link.href = URL.createObjectURL(blob);
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 3000);
+      }
+      get('pageStatus').textContent = '共 ' + pages.length + ' 页';
+      get('prev').onclick = () => jump(menu.selectedIndex - 1);
+      get('next').onclick = () => jump(menu.selectedIndex + 1);
+      menu.onchange = () => jump(menu.selectedIndex);
+      get('readerPrint').onclick = () => window.print();
+      get('annotationSave').onclick = exportDocument;
+      addEventListener('scroll', trackPage, { passive: true });
+      addEventListener('resize', trackPage);
+      markPage(0);
+      show(state.blocks);
+      window.workshop = { state, info, elements, show, updateText: show };
+    })();
+  </script>
+  <script data-workshop>{{CHAT_JS}}</script>
+</body>
+</html>

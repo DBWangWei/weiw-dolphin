@@ -1,0 +1,181 @@
+<aside id="copilot" data-workshop data-annotation-ui aria-label="Codex 对话与修订">
+  <div class="cHead">
+    <div class="brand">
+      <span class="glyph"
+        ><svg
+          viewBox="0 0 24 24"
+          stroke="currentColor"
+          stroke-width="1.65"
+          fill="none"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <path
+            d="M20 11.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v11l4-3h4m-4-6h7m-7 3h4m2 9 1-3 6-6 2 2-6 6z"
+          /></svg></span
+      >Codex<span class="live" id="connection">离线阅读</span>
+    </div>
+    <a id="promptLink" href="/prompts" target="_blank" rel="noopener" hidden title="在新标签页编辑提示词"
+      >提示词</a
+    >
+    <button id="showPrefs" type="button" hidden>偏好</button
+    ><button id="hideDock" aria-label="收起对话" title="收起对话">×</button>
+  </div>
+  <div class="bar">
+    <button id="chatTab" aria-pressed="true">对话</button>
+    <button id="historyTab" aria-pressed="false">版本历史 <span id="version"></span></button>
+    <span class="split"></span>
+    <button id="docUndo" title="撤销上一次正文修改" aria-label="撤销修订" disabled>
+      <svg viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2" /></svg>
+    </button>
+    <button id="docRedo" title="重做正文修改" aria-label="重做修订" disabled>
+      <svg viewBox="0 0 24 24"><path d="m15 5 6 6-6 6m6-6H10a6 6 0 0 0-6 6v2" /></svg>
+    </button>
+  </div>
+  <div id="conversation" class="scroller" aria-label="对话记录" tabindex="0">
+    <div id="offlineInfo" hidden>
+      <h3>打开本机对话</h3>
+      <p>
+        当前文件可以离线阅读。要和 Codex 对话或查看修订记录，请启动 WeiW Reader，打开终端中显示的本机链接。
+      </p>
+    </div>
+    <div id="welcome">
+      <h3>选中文字，开始对话</h3>
+      <p>选中正文后输入要求，按 Enter 提问，点击「修订」直接提交修改。等待时可继续对话。</p>
+      <button class="sample" id="egAsk"><span>提问</span>这段话的核心结论是什么？</button>
+      <button class="sample" id="egRev"><span>修订</span>Revise: 把这段改得更口语化，保留关键数字。</button>
+      <p class="quiet">
+        「修订」会自动加上
+        <b>Revise:</b>
+        并发送。选取回答中的文字，可继续追问或原样替换对应原文。修订以选区为主，必要时会调整同页同组的相邻段落。跨页批量替换暂不支持。
+      </p>
+    </div>
+    <div id="messages" role="log" aria-live="polite"></div>
+  </div>
+  <div id="revisions" class="scroller" hidden>
+    <div class="exporters">
+      <button id="exportDoc">导出文档 HTML</button><button id="exportLog">导出全部记录</button>
+    </div>
+    <p class="quiet">每次修订都会保留修改前后的文字。恢复旧版本也会产生一条新记录，已有记录会保留。</p>
+    <div id="versions"></div>
+  </div>
+  <div id="chatError" role="alert" hidden></div>
+  <div id="working" role="status" hidden>正在处理…</div>
+  <div id="compose">
+    <div id="quotation" hidden>
+      <div class="quoteTop">
+        <button id="locate" title="返回引用位置"></button
+        ><button id="dropQuote" aria-label="取消引用">×</button>
+      </div>
+      <blockquote id="quoteText"></blockquote>
+      <div id="originalQuote" hidden></div>
+      <button id="useAnswer" type="button" hidden>用选段替换原文</button>
+    </div>
+    <div class="writing">
+      <textarea
+        id="query"
+        rows="3"
+        maxlength="6000"
+        placeholder="输入问题或修改要求…"
+        aria-label="输入问题或修改要求"
+      ></textarea>
+      <div class="modes">
+        <button id="askMode" aria-pressed="true">提问</button
+        ><button id="revMode" aria-pressed="false">修订</button><span class="split"></span
+        ><button id="submitChat" title="发送 (Enter)" aria-label="发送" disabled>
+          <svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" /></svg>
+        </button>
+      </div>
+    </div>
+    <div id="footHint"></div>
+    <div class="quiet privacy">发送引用、相关页文字、最近 5 条对话节选及生效偏好。</div>
+  </div>
+  <dialog id="answerDialog" aria-labelledby="answerTitle" aria-describedby="answerHint">
+    <div class="answerHeader">
+      <h3 id="answerTitle">用完整回答替换原文</h3>
+      <span id="answerPage"></span>
+    </div>
+    <div class="answerLabel">原文</div>
+    <blockquote id="answerOriginal" tabindex="0"></blockquote>
+    <div class="answerHeader">
+      <label class="answerLabel" for="answerDraft">替换内容</label>
+      <button id="resetAnswer" type="button" disabled>还原回答</button>
+    </div>
+    <textarea id="answerDraft" rows="8" autofocus aria-describedby="answerHint answerNotice"></textarea>
+    <div class="quiet" id="answerHint">已填入完整回答。可直接修改，确认后写入正文，可撤销。</div>
+    <div id="answerNotice" class="caution" role="alert" hidden></div>
+    <div class="answerFooter">
+      <span id="answerCount" class="quiet"></span>
+      <button id="cancelAnswer" type="button">取消</button>
+      <button id="applyAnswer" type="button">确认替换</button>
+    </div>
+  </dialog>
+  <span id="prefAnnouncement" role="status"></span>
+  <dialog id="prefsDialog" aria-labelledby="prefTitle">
+    <div class="prefHead">
+      <h3 id="prefTitle">写作与术语偏好</h3>
+      <button id="prefClose" type="button" autofocus aria-label="关闭偏好设置">×</button>
+    </div>
+    <div id="prefStatus" role="status" hidden></div>
+    <div id="prefBody">
+      <div id="prefOverview">
+        <div class="prefLearn">
+          <label>
+            <strong>从对话中自动学习</strong>
+            <span id="prefState"></span>
+            <input
+              id="prefToggle"
+              type="checkbox"
+              role="switch"
+              aria-label="从对话中自动学习"
+              aria-describedby="prefLearnHelp"
+            />
+          </label>
+          <div id="prefLearnHelp"></div>
+        </div>
+        <div class="prefSubhead">
+          <h4>已保存 <span id="prefSavedCount"></span></h4>
+          <button id="prefAdd" class="prefPrimary" type="button">＋ 添加偏好</button>
+        </div>
+        <div class="quiet">
+          当前指令优先，其次是本文档偏好，最后是全局偏好。偏好保存在本机，重启后仍可用。
+        </div>
+        <div id="prefSavedList"></div>
+        <div id="prefPending" hidden>
+          <div class="prefSubhead">
+            <h4>观察中的习惯 <span id="prefPendingCount"></span></h4>
+          </div>
+          <div class="quiet">这些习惯尚未生效。可以提前采纳，也可以忽略。</div>
+          <div id="prefPendingList"></div>
+        </div>
+      </div>
+      <form id="prefForm" hidden autocomplete="off">
+        <div class="prefOptions">
+          <label
+            >类型<select id="prefKind">
+              <option value="style">写作偏好</option>
+              <option value="term">术语对照</option>
+            </select></label
+          >
+          <label
+            >适用范围<select id="prefScope">
+              <option value="global">全局</option>
+              <option value="document">仅本文档</option>
+            </select></label
+          >
+        </div>
+        <label for="prefKey" id="prefKeyLabel">偏好名称</label>
+        <input id="prefKey" type="text" required />
+        <label for="prefValue" id="prefValueLabel">写作要求</label>
+        <input id="prefValue" type="text" required />
+        <div id="prefLimit" class="quiet"></div>
+        <div class="prefButtons">
+          <button id="prefCancel" type="button">取消</button>
+          <button id="prefSave" class="prefPrimary" type="submit">保存偏好</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+</aside>
+<button id="quickQuote" data-workshop data-annotation-ui hidden>引用到对话 ↗</button>

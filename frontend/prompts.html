@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>提示词编辑器 · WeiW Reader</title>
+<style>
+*{box-sizing:border-box}body{background:#f6f6f1;color:#193e40;margin:0;font:16px/1.7 system-ui,sans-serif}main{max-width:920px;margin:auto;padding:clamp(18px,5vw,60px) 24px}header,.bar,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{border-bottom:1px solid #cad8d4;justify-content:space-between;padding-bottom:10px;color:#41625b;letter-spacing:.08em}h1{font:600 32px/1.2 Georgia,serif;margin:32px 0 10px}p,small{color:#536962;margin:0 0 24px}button,select,textarea{font:inherit;color:inherit;background:white;border:1px solid #bacbc5;border-radius:7px;padding:7px 14px}button,select,summary{cursor:pointer}button:disabled{opacity:.5;cursor:default}button.primary{background:#135c53;color:white;border-color:#135c53}textarea,pre{width:100%;padding:18px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}textarea{margin:16px 0 6px;resize:vertical;min-height:34vh}details{border-top:1px solid #cad8d4;margin-top:24px;padding:14px 0}pre{background:#efefe9;font:inherit}#status{color:#995229}a{color:inherit}#counter{margin-left:auto}button:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #81b9a9}
+</style></head><body>
+<main><header><strong>WeiW Reader</strong><span>本机设置</span></header>
+<h1>编辑提示词</h1>
+<p>每次请求会组合通用规则、当前模式和相关补充规则。保存后，使用同一数据目录的所有讲稿从下一次提交起生效。已经排队的任务沿用原模板。模板会随请求发给模型，请勿填写密钥或敏感资料。</p>
+<div class="bar"><label for="mode">模板</label><select id="mode"></select><span id="source"></span><span id="counter"></span></div>
+<textarea id="draft" aria-label="提示词内容" spellcheck="false"></textarea>
+<footer><button id="save" class="primary">保存到本机</button><button id="reset">恢复仓库默认值</button><span id="status" role="status"></span></footer>
+<details><summary>对照默认模板</summary><pre id="default"></pre></details>
+<p>直接写自然语言即可。例如在问答模式中加入「先用两句话解释直觉，再列出需要核实的数据」。引用的正文和偏好由程序另行附加，无需写占位符。修改模板无法放开跨页写入权限。</p>
+</main><script id="config" type="application/json">{{CONFIG}}</script><script>
+const $=id=>document.getElementById(id), cfg=JSON.parse($('config').textContent);
+$('config').remove();
+const mode=$('mode'), draft=$('draft'), statusText=$('status');
+let current, busy=false;
+for(const item of cfg.items)mode.add(new Option(item.label,item.name));
+function dirty(){return current && draft.value!==current.text}
+function update(){
+ const length=Array.from(draft.value).length;
+ $('counter').textContent=length+' / 12,000';
+ $('save').disabled=busy||!dirty()||!draft.value.trim()||length>12000;
+ $('reset').disabled=busy||!current.custom;
+ draft.disabled=mode.disabled=busy;
+}
+function show(item){
+ current=item;draft.value=item.text;$('default').textContent=item.default;statusText.textContent='';
+ $('source').textContent=item.name+'.md · '+(item.custom?'个人版本':'仓库默认');update();
+}
+mode.onchange=()=>{
+ if(dirty()&&!confirm('放弃未保存的改动？')){mode.value=current.name;return}
+ show(cfg.items[mode.selectedIndex]);
+};
+window.addEventListener('beforeunload',e=>{if(dirty()){e.preventDefault();e.returnValue=''}});
+draft.oninput=()=>{statusText.textContent='';update()};
+async function submit(reset){
+ if(busy||(reset&&!confirm('删除此模板的个人版本并恢复仓库默认值？')))return;
+ busy=true;update();statusText.textContent='正在保存…';
+ try{
+ const response=await fetch('/action',{method:'POST',headers:{'Content-Type':'application/json','X-Reader':cfg.token},
+ body:JSON.stringify({action:'template',name:current.name,rev:current.rev,text:draft.value,reset})});
+ const body=await response.json();
+ if(!response.ok)throw Error(body.error||'保存失败');
+ cfg.items[mode.selectedIndex]=body;show(body);statusText.textContent=reset?'已恢复默认值':'已保存，下次提交生效';
+ }catch(e){statusText.textContent=e.message}
+ finally{busy=false;update()}
+}
+$('save').onclick=()=>submit(false);$('reset').onclick=()=>submit(true);show(cfg.items[0]);
+</script></body></html>
