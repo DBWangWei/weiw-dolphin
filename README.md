@@ -11,9 +11,11 @@
 在 [Canvas 功能分支](https://github.com/DBWangWei/weiw-reader/tree/feature/canvas-agent-api)中，可以同时打开 Markdown、HTML、TXT 和 PDF。右侧共用一栏对话，每次修订只写入一个文件。原有讲稿仍使用下方的[讲稿启动器](#快速启动)。
 
 1. [下载这个分支的 ZIP](https://github.com/DBWangWei/weiw-reader/archive/refs/heads/feature/canvas-agent-api.zip)，解压整个目录。按[快速启动](#快速启动)安装 Python，模型问答另需本机 Codex。
-2. macOS 双击 [open-workspace.command](open-workspace.command)，Windows 双击 [open-workspace.cmd](open-workspace.cmd)。点「打开文件」可多选，也可继续加文件。默认端口为 `45687`。
+2. macOS 双击 [open-workspace.command](open-workspace.command)，Windows 双击 [open-workspace.cmd](open-workspace.cmd)。点「打开文件」可多选，也可继续加文件。请保留终端窗口，用启动器自动打开的浏览器页面进入。首次连接需要一次性入口，直接输入端口地址可能无法登录。
 3. **接受修订会直接写回文件并保留恢复副本。** 首次练习可把 [brief.md](examples/workspace/brief.md) 和 [evidence.html](examples/workspace/evidence.html) 复制到同一临时目录再打开。选中简报里的「我们建议先测样品 B，因为模型对它的预测分歧更大。」，点「引用文件」勾选预测记录，问「请核对两组的均值和极差，这个建议有依据吗？」
 4. 选中回答的一句继续追问，或点「用完整回答替换原文」编辑后采用。也可重新选中原文，输入「用一句话说清理由，保留两组的数值」，点「修订」。**引用文件只在本轮提供全文**，下次要对照数据请再勾选。
+
+如果更新分支后启动器提示旧版本仍在运行，先保存草稿并处理待确认的修改，在原终端按 `Ctrl+C` 停止服务，再双击启动器。[查看启动和重连方法](docs/canvas.md#启动和重连)。
 
 ![在 Markdown 简报中选中一句，引用 HTML 预测记录，再从回答选取片段追问](docs/assets/workspace.png)
 

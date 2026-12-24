@@ -124,14 +124,18 @@ class Startup(unittest.TestCase):
                 command = [str(app / "open-workspace.command"), *direct]
         else:
             command = [sys.executable, str(app / "reader.py"), *direct]
-        reopened = subprocess.run(
-            command,
-            cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=15,
-        )
+
+        def relaunch():
+            return subprocess.run(
+                command,
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=15,
+            )
+
+        reopened = relaunch()
         self.assertEqual(
             reopened.returncode, 0, reopened.stdout.decode("utf-8", "replace")
         )
@@ -140,6 +144,15 @@ class Startup(unittest.TestCase):
         self.assertIn(b"/start/" + entry, reopened.stdout)
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
         self.addCleanup(conn.close)
+        if workspace:
+            conn.request("GET", "/")
+            denied = conn.getresponse()
+            self.assertEqual(denied.status, 403)
+            hint = denied.read().decode()
+            self.assertIn("文件工作台正在运行", hint)
+            self.assertIn("open-workspace.command", hint)
+            self.assertIn("open-workspace.cmd", hint)
+            self.assertNotIn(entry.decode(), hint)
         conn.request("GET", "/start/" + entry.decode())
         reply = conn.getresponse()
         self.assertEqual(reply.status, 303)
@@ -150,3 +163,22 @@ class Startup(unittest.TestCase):
         expected = "两块样品，先测哪一块？" if demo else "从一个选区开始"
         self.assertIn("工作台启动测试" if workspace else expected, body)
         self.assertFalse(key.exists())
+
+        if workspace:
+            # Leave another one-time link outstanding while the software changes.
+            self.assertEqual(relaunch().returncode, 0)
+            outstanding = key.read_bytes()
+            with (app / "frontend/workspace.html").open("a", encoding="utf-8") as f:
+                f.write("\n{{NEW_WIDGET}}\n")
+            stale = relaunch()
+            warning = stale.stdout.decode("utf-8", "replace")
+            self.assertNotEqual(stale.returncode, 0)
+            self.assertRegex(warning, "旧版本|已更新")
+            self.assertIn("Ctrl+C", warning)
+            self.assertEqual(key.read_bytes(), outstanding)
+
+            # An authenticated tab must never mix old Python with new templates.
+            conn.request("GET", "/", headers={"Cookie": cookie})
+            current = conn.getresponse()
+            self.assertEqual(current.status, 200)
+            self.assertEqual(current.read().decode(), body)

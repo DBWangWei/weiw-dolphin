@@ -523,10 +523,27 @@ class Reader:
             return self.view()
 
 
+def workspace_build():
+    """Match the installed server and its UI, independently of the open files."""
+    digest = hashlib.sha256()
+    for pattern in (
+        "*.py",
+        "frontend/*.html",
+        "frontend/*.css",
+        "frontend/*.js",
+        "frontend/pdfjs.zip",
+    ):
+        for path in sorted(ROOT.glob(pattern)):
+            digest.update(path.name.encode())
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
 class ReaderServer(ThreadingHTTPServer):
     # Windows SO_REUSEADDR allows a second listener on an active port.
     # A second launch must instead check /identity on the running instance.
     allow_reuse_address = sys.platform != "win32"
+    build = None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -623,7 +640,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {})
         r = self.server.reader
         if self.path == "/identity":
-            return self.reply(200, {"id": self.server.identity})
+            return self.reply(
+                200, {"id": self.server.identity, "build": self.server.build}
+            )
         if self.path.startswith("/start/") and self.enter():
             return
         if hasattr(r, "pdf_bytes") and self.path.startswith("/pdfjs/"):
@@ -665,13 +684,25 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/" and not self.path.startswith("/start/"):
             return self.reply(404, {})
         if not self.authorized():
-            return self.reply(
-                403,
-                '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>打开讲稿对话</title><main style="font:18px/1.8 system-ui;margin:15vh auto;max-width:36em;padding:1em;color:#183a54"><h2>重新打开讲稿对话</h2>请用原来的启动器或命令重新打开这份讲稿，使用新打开的浏览器窗口。</main></html>'.encode(
-                    "utf-8"
-                ),
-                "text/html; charset=utf-8",
+            if hasattr(r, "pdf_bytes"):
+                title = "文件工作台正在运行"
+                hint = (
+                    "此窗口尚未连接。请重新运行 open-workspace.command（macOS）或 "
+                    "open-workspace.cmd（Windows），使用自动打开的窗口。"
+                    "直接输入本机地址无法建立新会话。"
+                )
+            else:
+                title = "重新打开讲稿对话"
+                hint = (
+                    "请用原来的启动器或命令重新打开这份讲稿，使用新打开的浏览器窗口。"
+                )
+            page = (
+                '<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
+                f'<title>{title}</title><main style="font:18px/1.8 system-ui;'
+                'margin:15vh auto;max-width:36em;padding:1em;color:#183a54">'
+                f"<h2>{title}</h2>{hint}</main></html>"
             )
+            return self.reply(403, page.encode(), "text/html; charset=utf-8")
         self.reply(
             200, r.document({**r.view(), "token": r.token}), "text/html; charset=utf-8"
         )
@@ -783,13 +814,14 @@ def main():
     identity = hashlib.sha256(
         packed([str(args.data_dir), binding]).encode()
     ).hexdigest()
+    build = workspace_build() if args.workspace else None
     url = "http://127.0.0.1:%d/" % args.port
     keyfile = args.data_dir / ("start-%s.key" % args.port)
 
     def launch():
         entry = secrets.token_urlsafe(32)
         atomic_write(keyfile, entry.encode())
-        print("在浏览器中打开", url, flush=True)
+        print("本机服务端口", args.port, flush=True)
         link = url + "start/" + entry
         if args.no_open or not open_browser(link):
             print("一次性入口（3 分钟有效，请勿转发）", link, flush=True)
@@ -800,7 +832,13 @@ def main():
         try:
             local = http.client.HTTPConnection("127.0.0.1", args.port, timeout=2)
             local.request("GET", "/identity")
-            if json.loads(local.getresponse().read(256)).get("id") == identity:
+            info = json.loads(local.getresponse().read(256))
+            if info.get("id") == identity:
+                if args.workspace and info.get("build") != build:
+                    raise SystemExit(
+                        f"文件工作台已更新，端口 {args.port} 仍在运行旧版本。"
+                        "请先保存草稿并处理待确认的修改，在原终端按 Ctrl+C 停止旧服务，然后重新启动。"
+                    )
                 launch()
                 return
         except Exception:
@@ -811,6 +849,7 @@ def main():
         httpd.auth = secrets.token_urlsafe(32).encode()
         httpd.entry_lock = threading.Lock()
         httpd.identity = identity
+        httpd.build = build
         if args.workspace:
             httpd.reader = Workspace(paths, args.data_dir)
             print("WeiW Reader · 文件工作台")

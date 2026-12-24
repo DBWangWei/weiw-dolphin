@@ -20,7 +20,13 @@ python3 reader.py --workspace examples/workspace/brief.md examples/workspace/evi
 .\open-workspace.cmd "examples\workspace\brief.md" "examples\workspace\evidence.html"
 ```
 
+### 启动和重连
+
 文件模式默认监听 `127.0.0.1:45687`。也可双击 [Mac 启动器](../open-workspace.command) 或 [Windows 启动器](../open-workspace.cmd)。额外文件由系统选择器授予，网页请求和模型均不能指定本机路径。系统选择器不可用时，可用上面的命令直接传入路径。
+
+- **第一次启动**　保留终端窗口，使用自动打开的浏览器页面。启动器的一次性链接在 3 分钟内有效，使用后立即失效。新浏览器直接打开根地址会收到 HTTP 403，运行同一启动命令即可获得新入口。
+- **浏览器没有自动打开**　在仓库根目录运行 `python3 reader.py --workspace --no-open`，Windows 使用 `py -3 reader.py --workspace --no-open`。打开终端显示的完整一次性链接，勿转发。
+- **更新后重启**　程序启动时固定工作台页面模板和脚本。重复启动会核对本机程序和前端文件的版本。若提示旧版本仍在运行，先保存草稿、处理未完成的任务，在原终端按 `Ctrl+C`，再重新启动。重新选取文件可继续查看已保存的版本、聊天和批注。
 
 ### 已确定的六项行为
 

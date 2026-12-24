@@ -88,6 +88,10 @@ class Workspace:
     request_limit = 12_000_001  # UTF-8 manual source edits, up to 2M code points.
 
     def __init__(self, paths, data_dir):
+        # Keep the browser bundle matched to the Python process even if the
+        # checkout changes while this server has documents open.
+        self._page = self._page_template()
+        self._prompts = asset("prompts.html")
         self.directory = data_dir
         self.templates = Templates(data_dir / "prompts", workspace=True)
         self.token = secrets.token_urlsafe(32)
@@ -203,9 +207,10 @@ class Workspace:
             self.check_base(doc, int(version))
             return doc.pdf_bytes(mode == "original")
 
-    def document(self, boot):
+    @staticmethod
+    def _page_template():
         values = {
-            "BOOT": packed(boot),
+            "BOOT": "{{BOOT}}",
             "STYLES": "\n".join(
                 asset(p)
                 for p in (
@@ -232,11 +237,14 @@ class Workspace:
         }
         return re.sub(
             r"\{\{([A-Z_]+)\}\}", lambda m: values[m[1]], asset("workspace.html")
-        ).encode()
+        )
+
+    def document(self, boot):
+        return self._page.replace("{{BOOT}}", packed(boot)).encode()
 
     def prompt_editor(self):
         cfg = packed(dict(token=self.token, items=self.templates.entries()))
-        return asset("prompts.html").replace("{{CONFIG}}", cfg).encode()
+        return self._prompts.replace("{{CONFIG}}", cfg).encode()
 
     def view(self, known=None):
         with self.lock:
