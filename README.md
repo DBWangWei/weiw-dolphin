@@ -6,6 +6,8 @@
 
 [可离线切换的交互架构图](docs/architecture.html) — 下载这个 HTML 文件，用浏览器打开，即可切换「提问与追问」「AI 修订」「用回答替换」「重启工作台」四种场景，查看各自的数据流。无需启动工作台或连接网络。
 
+**功能分支 · [Canvas 与 Agent 接口草案](docs/canvas.md)**　现有讲稿已接入首个 [Canvas 适配器](frontend/slide_canvas.js)，可读取选区、可见段落和全文并跳回原位置。[接口定义](frontend/canvas.d.ts)还描述了多文件、不同视图和写回流程。普通 Markdown、HTML、PDF 的打开与原位保存仍待实现。
+
 ## 快速启动
 
 1. [下载 ZIP](https://github.com/DBWangWei/weiw-reader/archive/refs/heads/main.zip)，**解压整个文件夹**。工作台只用 Python 3.9 及以上版本的标准库。Windows 可从 [Python 官网](https://www.python.org/downloads/windows/) 安装，确保命令提示符中能运行 `py -3 --version` 或 `python --version`。

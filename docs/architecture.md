@@ -2,7 +2,7 @@
 
 浏览器负责选中文字，Python 服务决定哪些改动可以写入。**提问和 AI 修订会调用模型。直接采用回答、撤销和重启都在本机完成。**
 
-[交互架构图](architecture.html) · [一次修订的完整过程](#一次修订的完整过程) · [并发与冲突](#并发与冲突) · [偏好如何自动形成](#偏好如何自动形成) · [回到演示](../README.md)
+[交互架构图](architecture.html) · [Canvas 接口](canvas.md) · [一次修订的完整过程](#一次修订的完整过程) · [并发与冲突](#并发与冲突) · [偏好如何自动形成](#偏好如何自动形成) · [回到演示](../README.md)
 
 下载仓库后，双击本目录的 `architecture.html` 即可离线切换四种操作。也可以用左右方向键切换。GitHub 里可以展开下方的静态图。图中使用[五页示例](../examples/README.md)的端口 `45685`，根目录启动器默认使用 `45683`。
 
@@ -35,12 +35,13 @@
 
 ### 1. 浏览器提交选区和指令
 
-点击「修订」后，[chat.js](../frontend/chat.js) 补上 `Revise: ` 前缀，向 `POST /action` 提交请求。以下用简短的示例任务编号展示请求体，坐标对应[演示讲稿](../examples/model-disagreement.json)的实际文字。
+[讲稿 Canvas](../frontend/slide_canvas.js) 从左侧视图取得文字、位置和可写范围，通过兼容层把选区转换成当前服务使用的 `page` 和 `parts`。点击「修订」后，[chat.js](../frontend/chat.js) 补上 `Revise: ` 前缀，向 `POST /action` 提交请求。以下用简短的示例任务编号展示请求体，坐标对应[演示讲稿](../examples/model-disagreement.json)的实际文字。
 
 ```json
 {
   "action": "send",
   "job": "demo-revision-01",
+  "documentId": "demo-document-A",
   "base": 1,
   "page": 3,
   "parts": [{"id": "p03b03", "start": 0, "end": 36}],
@@ -48,7 +49,7 @@
 }
 ```
 
-`base` 是用户选中文字时的正文版本。前端把浏览器的 UTF-16 偏移换成 Unicode 码点，起点包含、终点排除。后端根据这组坐标从对应版本取出原文，校验范围并保留选区。前端收到任务状态后可以继续提交其他问题。
+`documentId` 由本机服务提供，防止其他文档的任务或回包串入。`base` 是用户选中文字时的正文版本。前端把浏览器的 UTF-16 偏移换成 Unicode 码点，起点包含、终点排除。后端根据这组坐标从对应版本取出原文，校验范围并保留选区。前端收到任务状态后可以继续提交其他问题。
 
 ### 2. Python 构造上下文
 
@@ -189,7 +190,8 @@ Windows 双击 [start-reader.cmd](../start-reader.cmd)，启动器依次尝试 `
 | [reader.py](../reader.py) | 启动 HTTP 服务、校验来源、处理任务、保留选区、控制提交 |
 | [file_lock.py](../file_lock.py) | 文档、偏好和模板的跨进程互斥。Windows 使用 `msvcrt.locking`，macOS 使用 `fcntl.flock` |
 | [document.py](../document.py) | 只读取结构化文本，转义后注入自带页面，原子更新离线副本 |
-| [frontend/reader.html](../frontend/reader.html)、[chat.js](../frontend/chat.js) | 阅读和导出、浏览器选区转换、异步任务、引用和历史 |
+| [frontend/reader.html](../frontend/reader.html)、[slide_canvas.js](../frontend/slide_canvas.js) | 渲染讲稿、选区与坐标转换、可见内容和全文读取、跳转与导出 |
+| [frontend/chat.js](../frontend/chat.js) | 对话、引用回答、异步任务和版本历史 |
 | [frontend/preferences.js](../frontend/preferences.js)、[preferences.py](../preferences.py) | 偏好管理、提取与去重、优先级、候选项和文件锁 |
 | [frontend/prompts.html](../frontend/prompts.html)、[templates.py](../templates.py) | 模板编辑、个人覆盖、恢复默认值与提交时的模板快照 |
 | [codex_client.py](../codex_client.py) | 提示词组装、输出模式、临时进程、超时、返回值与可写段落校验 |

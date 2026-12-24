@@ -82,6 +82,7 @@ export type JobEvent = Readonly<{ jobId: string; ref: DocumentRef }> & (
   | { readonly status: 'failed'; readonly reason: string }
 );
 export interface DocumentSession {
+  readonly views: readonly string[];
   readonly ref: DocumentRef;
   readonly dirty: boolean;
   submit(request: Request): Promise<void>; // Resolves on acceptance, not model completion.
@@ -103,4 +104,13 @@ export interface FormatAdapter<Snapshot, Patch> {
   }>;
   apply(base: Snapshot, patch: Patch): Promise<Snapshot>;
   encode(snapshot: Snapshot): Promise<Uint8Array>;
+}
+
+/** Local UI only. The user chooses a file. Changing views preserves the session. */
+export interface Workspace {
+  open(): Promise<DocumentSession | null>;
+  mount(session: DocumentSession, viewId: string): Promise<{
+    canvas: Canvas;
+    dispose(): void;
+  }>;
 }
