@@ -11,6 +11,24 @@ from tests.workspace_browser import WorkspaceBrowserCase
 
 
 class ActionTests(WorkspaceBrowserCase):
+    def test_find_bar_marks_all_literal_matches_without_codex(self):
+        p = self.page
+        p.click("#findText")
+        p.click('#colors [data-color="green"]')
+        p.fill("#searchInput", "abc")
+        expect(p.locator("#highlightAll")).to_be_disabled()
+        p.fill("#searchInput", "ABC")
+        p.click("#highlightAll")
+        expect(p.locator("#searchCount")).to_have_text("1 处 · 新增 1")
+        expect(
+            p.locator('.canvas-mark[data-kind="highlight"][data-color="green"]')
+        ).to_be_visible()
+        p.click("#highlightAll")
+        expect(p.locator("#searchCount")).to_have_text("1 处 · 新增 0")
+        expect(p.locator("#annotationList b")).to_have_text("1")
+        self.assertEqual(self.a.read_text(encoding="utf-8"), self.source)
+        self.model.assert_not_called()
+
     def test_marks_reopen_edit_delete_and_preserve_source(self):
         p = self.page
         note = "核对定义 <script>throw 1</script>"

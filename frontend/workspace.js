@@ -486,8 +486,7 @@
       el.querySelector('.job-file').textContent = doc(j.documentId).name;
       const adopt = el.querySelector('.adoptAction');
       if (adopt) {
-        adopt.disabled = !!(j.adopted || j.reviewing || adopt.dataset.busy);
-        adopt.textContent = j.adopted ? '已采用' : j.reviewing ? '等待确认' : '采用动作';
+        tools.updateSuggestion(adopt,j);
         if (j.warning && !el.querySelector('.error')) el.append(node('div','error',j.warning));
       }
       const use = el.querySelector('.wholeAnswer');

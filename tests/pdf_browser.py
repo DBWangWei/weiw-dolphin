@@ -77,6 +77,60 @@ class PdfBrowserTests(WorkspaceBrowserCase):
         self.on_page(1, "FRONT")
         self.assertEqual(self.pdf.read_bytes(), self.original)
 
+    def test_offscreen_phrase_mark_navigates_zooms_and_reopens(self):
+        import pymupdf
+
+        p = self.page
+        path = self.pdf.with_name("术语.pdf")
+        with pymupdf.open() as doc:
+            doc.new_page(width=480, height=960).insert_text((44, 126), "Introduction")
+            doc.new_page(width=480, height=960).insert_text(
+                (44, 730), "Example: an abelian group.", fontsize=17
+            )
+            original = doc.tobytes()
+        path.write_bytes(original)
+
+        def open_at_start():
+            with patch("workspace.choose_files", return_value=[path]):
+                p.click("#openFile")
+                self.on_page(1, "Introduction")
+            # The search target has no mounted text layer or canvas yet.
+            expect(p.locator('.pdf-page[data-page="2"] .textLayer')).to_have_count(0)
+
+        open_at_start()
+        self.model.return_value = dict(
+            answer="建议全文标记。",
+            canvasAction=dict(
+                op="highlightAll", query="abelian group", color="green", text=""
+            ),
+        )
+        p.check("#whole")
+        p.fill("#query", "自动把所有提到abelian group的地方用绿色highlight")
+        p.click("#agentAction")
+        expect(p.locator(".reply")).to_contain_text("第 2 页")
+        expect(p.locator(".suggestion")).to_contain_text("全文高亮 · 1 处 · 绿色")
+        expect(p.locator("#annotationList b")).to_have_text("0")
+        p.click(".adoptAction")
+        expect(p.locator(".batchInfo")).to_have_text("新增 1 处批注")
+        selector = '.pdf-page[data-page="2"] .canvas-mark[data-kind="highlight"][data-color="green"]'
+        mark = p.locator(selector)
+        expect(mark).to_be_in_viewport()
+        expect(p.locator(".pdf-page-number")).to_have_value("2")
+        width = mark.bounding_box()["width"]
+        p.click(".pdf-zoom-in")
+        p.wait_for_function(
+            "([s,w]) => document.querySelector(s)?.getBoundingClientRect().width > w",
+            arg=[selector, width],
+        )
+        p.locator(".close-tab").last.click()
+        expect(p.locator(".file-tab").filter(has_text=path.name)).to_have_count(0)
+        open_at_start()
+        p.evaluate("canvasActions.makeVisible('abelian group')")
+        expect(mark).to_be_in_viewport()
+        self.assertEqual(path.read_bytes(), original)
+        self.assertFalse(path.with_suffix(".revised.pdf").exists())
+        self.model.assert_called_once()
+
     def test_original_comparison_is_read_only_and_revision_can_be_reopened(self):
         p = self.page
         p.click("#sourceView")

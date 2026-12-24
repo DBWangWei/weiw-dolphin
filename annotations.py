@@ -17,9 +17,36 @@ _FORMAT = "weiw-reader.annotations"
 _KINDS = ("highlight", "underline", "strike", "note")
 _COLORS = ("yellow", "green", "blue", "pink", "purple", "orange")
 _MAX_BYTES = 8 * 1024 * 1024
-_MAX_ITEMS = 2000
+MAX_ITEMS = 2000
+_LIMIT = "每个文档最多保存 2,000 条批注，文件大小上限为 8 MiB。"
+_BAD_EDIT = "请核对批注范围、类型和颜色。文字批注须填写内容，最多 8,000 字。"
 _INVALID = "批注文件格式无效或版本不受支持，已保留原文件。请检查后重新打开。"
 _CONFLICT = "批注文件已在工作台外改变，未覆盖。请重新打开文档。"
+
+
+def mark_ranges(doc, query, *, exact=False):
+    """Resolve a literal phrase on the saved source, never on model offsets.
+
+    The local Find toolbar uses its exact source search. Agent marks additionally
+    ignore case and tolerate layout whitespace within verified PDF pages.
+    """
+    query = clean_text(query, 6000)
+    sections = [(0, len(doc.text))]
+    pattern = re.escape(query)
+    if doc.format == "pdf" and not exact and doc.pdf_spans:
+        words = re.findall(r"[^\s\u200b]+", query)
+        if not words:
+            raise ReaderError("请提供要标记的文字。")
+        pattern = r"[\s\u200b]+".join(map(re.escape, words))
+        sections = doc.pdf_spans
+    matcher = re.compile(pattern, 0 if exact else re.IGNORECASE)
+    ranges = []
+    for start, end in sections:
+        for hit in matcher.finditer(doc.text, start, end):
+            if len(ranges) >= MAX_ITEMS:
+                raise ReaderError("匹配超过 2,000 处，请使用更具体的短语。")
+            ranges.append(hit.span())
+    return ranges
 
 
 def _hash(text):
@@ -80,7 +107,7 @@ def _decode(data, text, digest):
         or type(payload["version"]) is not int
         or payload["version"] != 1
         or not isinstance(payload["items"], list)
-        or len(payload["items"]) > _MAX_ITEMS
+        or len(payload["items"]) > MAX_ITEMS
     ):
         raise ValueError("unknown schema")
     items = {}
@@ -215,15 +242,27 @@ class AnnotationStore:
         except (ValueError, TypeError, RecursionError):
             self.warning = _INVALID
 
+    def _orphaned(self, item):
+        return item["textHash"] != self._digest or (
+            self._text[item["start"] : item["end"]] != item["quote"]
+        )
+
     def view(self):
         items = []
         for item in self._items.values():
             row = item.copy()
-            row["orphaned"] = row.pop("textHash") != self._digest or (
-                self._text[row["start"] : row["end"]] != row["quote"]
-            )
+            del row["textHash"]
+            row["orphaned"] = self._orphaned(item)
             items.append(row)
         return dict(revision=self.revision, items=items, warning=self.warning)
+
+    def _check_disk(self):
+        try:
+            self.doc._check_disk()
+            if _read(self.path) != self._data:
+                raise ReaderError(_CONFLICT)
+        except OSError as exc:
+            raise ReaderError("无法核对文档和批注文件，请重新打开。") from exc
 
     def _save(self, items):
         if self.warning:
@@ -236,8 +275,8 @@ class AnnotationStore:
             )
             + "\n"
         ).encode("utf-8")
-        if len(data) > _MAX_BYTES or len(items) > _MAX_ITEMS:
-            raise ReaderError("每个文档最多保存 2,000 条批注，文件大小上限为 8 MiB。")
+        if len(data) > _MAX_BYTES or len(items) > MAX_ITEMS:
+            raise ReaderError(_LIMIT)
         try:
             stream = tempfile.NamedTemporaryFile(
                 dir=self.path.parent, prefix=".weiw-annotations-", delete=False
@@ -248,9 +287,7 @@ class AnnotationStore:
                     stream.write(data)
                     stream.flush()
                     os.fsync(stream.fileno())
-                self.doc._check_disk()
-                if _read(self.path) != self._data:
-                    raise ReaderError(_CONFLICT)
+                self._check_disk()
                 if self._data is not None:
                     mode = stat.S_IMODE(self.path.lstat().st_mode) & 0o777
                     if not mode & 0o222 or not os.access(self.path, os.W_OK):
@@ -267,33 +304,83 @@ class AnnotationStore:
             raise ReaderError("无法保存批注，请检查目录权限和磁盘空间。") from exc
         self._data = data
 
-    def edit(self, raw):
+    def _check_revision(self, revision):
         if self.warning:
             raise ReaderError(self.warning)
-        if not isinstance(raw, dict) or raw.get("revision") != self.revision:
+        if revision != self.revision:
             raise ReaderError("批注已更新，请核对后重试。")
         if self.doc.version != self._version or self.doc._lease is None:
             raise ReaderError("文档已更改或关闭，请重新打开。")
+
+    def _commit(self, items):
+        self._save(items)
+        self._items = items
+        self.revision = secrets.token_hex(16)
+
+    def _new_item(self, start, end, style):
+        item = dict(
+            style,
+            id=secrets.token_hex(16),
+            start=start,
+            end=end,
+            quote=self._text[start:end],
+            textHash=self._digest,
+        )
+        _anchor(item)
+        return item
+
+    def add_many(self, revision, ranges, kind, color, note=""):
+        """Save locally resolved matches together, preserving all existing marks."""
+        self._check_revision(revision)
+        style = dict(kind=kind, color=color, note=note)
+        items = self._items.copy()
+        try:
+            _style(style)
+            seen = {
+                (item["start"], item["end"])
+                for item in items.values()
+                if not self._orphaned(item)
+                and all(item[key] == value for key, value in style.items())
+            }
+            size = 0
+            for start, end in ranges:
+                item = self._new_item(start, end, style)
+                if (start, end) in seen:
+                    continue
+                # Bound staged quote data before serializing the full JSON.
+                size += len(item["quote"]) + len(note)
+                if len(items) >= MAX_ITEMS or size > _MAX_BYTES:
+                    raise ReaderError(_LIMIT)
+                seen.add((start, end))
+                items[item["id"]] = item
+        except (TypeError, ValueError) as exc:
+            raise ReaderError(_BAD_EDIT) from exc
+        added = len(items) - len(self._items)
+        if added:
+            self._commit(items)
+        else:
+            # A repeat is successful only if the matched annotations still exist.
+            self._check_disk()
+        return added
+
+    def edit(self, raw):
+        if not isinstance(raw, dict):
+            raise ReaderError(_BAD_EDIT)
+        self._check_revision(raw.get("revision"))
         op = raw.get("op")
         items = self._items.copy()
         try:
             if op == "add":
-                key = secrets.token_hex(16)
-                item = dict(
-                    id=key,
+                style = dict(
                     kind=raw["kind"],
                     color=raw.get("color", "yellow"),
                     note=raw.get("note", ""),
-                    start=raw["start"],
-                    end=raw["end"],
-                    quote=raw["quote"],
-                    textHash=self._digest,
                 )
-                _style(item)
-                _anchor(item)
-                if self._text[item["start"] : item["end"]] != item["quote"]:
+                _style(style)
+                item = self._new_item(raw["start"], raw["end"], style)
+                if item["quote"] != raw["quote"]:
                     raise ReaderError("批注选区与正文不一致，请重新选择。")
-                items[key] = item
+                items[item["id"]] = item
             elif op in ("update", "remove"):
                 key = raw["id"]
                 if key not in items:
@@ -310,12 +397,8 @@ class AnnotationStore:
             else:
                 raise ValueError("unknown annotation operation")
         except (KeyError, TypeError, ValueError) as exc:
-            raise ReaderError(
-                "请核对批注范围、类型和颜色。文字批注须填写内容，最多 8,000 字。"
-            ) from exc
-        self._save(items)
-        self._items = items
-        self.revision = secrets.token_hex(16)
+            raise ReaderError(_BAD_EDIT) from exc
+        self._commit(items)
 
     def changed(self, operation=None):
         if self.doc.version == self._version:

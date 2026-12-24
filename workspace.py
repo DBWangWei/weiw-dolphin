@@ -12,7 +12,7 @@ from contextlib import closing
 from pathlib import Path
 
 import codex_client
-from annotations import AnnotationStore
+from annotations import AnnotationStore, mark_ranges
 from canvas_edits import annotation_movement, plan_edit
 from document import asset, clean_text, packed
 from errors import ReaderError
@@ -20,6 +20,7 @@ from file_store import StoredFile
 from preferences import Preferences, _now
 from templates import Templates
 from workspace_model import (
+    BATCH_MARKS,
     MARKS,
     MAX_CONTEXT,
     capture,
@@ -352,6 +353,17 @@ class Workspace:
                     doc.format == "pdf" and not doc.text.strip()
                 ):
                     raise ReaderError("当前视图只读。")
+                if action == "annotate" and raw.get("op") == "addAll":
+                    ranges = mark_ranges(doc, raw.get("query"), exact=True)
+                    added = self.annotations[doc.doc_id].add_many(
+                        raw.get("revision"),
+                        ranges,
+                        raw.get("kind"),
+                        raw.get("color"),
+                        raw.get("note", ""),
+                    )
+                    self.serial += 1
+                    return dict(self.view(), batch=dict(count=len(ranges), added=added))
                 if action == "annotate":
                     self.annotations[doc.doc_id].edit(raw)
                 else:
@@ -420,9 +432,25 @@ class Workspace:
             j.get("_origin") == key for j in self.jobs.values()
         ):
             raise ReaderError("已经采用或正在核对这条建议。")
-        target = current_span(entry["target"], doc.history())
         suggestion = entry["suggestion"]
         op = suggestion["op"]
+        if op in BATCH_MARKS:
+            # Recompute the original proposal locally, ignoring any client-supplied
+            # query, offsets, color or file selection. Never rebase a global search.
+            self.check_base(doc, suggestion["version"])
+            ranges = mark_ranges(doc, suggestion["query"])
+            if not ranges or len(ranges) != suggestion["count"]:
+                raise ReaderError("匹配结果已变化，请重新请求动作。")
+            entry["added"] = self.annotations[doc.doc_id].add_many(
+                raw.get("revision"),
+                ranges,
+                BATCH_MARKS[op],
+                suggestion["color"],
+                suggestion["text"],
+            )
+            self.record_adoption(key)
+            return
+        target = current_span(entry["target"], doc.history())
         if not target or bool(target.get("whole")) != (op == "replaceAll"):
             raise ReaderError("原文已变化，请重新选取并请求动作。")
         a, b = target["start"], target["end"]
@@ -611,6 +639,7 @@ class Workspace:
             documentId=doc.doc_id,
             kind=kind,
             suggestAction=suggest,
+            _base=doc.version,
             view=view,
             instruction=instruction,
             quote=quote,
@@ -648,6 +677,40 @@ class Workspace:
         self.jobs[jid] = job
         self.pool.submit(self.worker, job, prompt, allowed, prefs, settings)
 
+    def suggest(self, job, doc, item):
+        suggestion = validate_action(item, job["target"])
+        job["suggestion"] = suggestion
+        if not suggestion or suggestion["op"] not in BATCH_MARKS:
+            return
+        self.check_base(doc, job["_base"])
+        query = suggestion["query"]
+        ranges = mark_ranges(doc, query)
+        # The model may only have seen one viewport. The local search is the
+        # sole source of counts and page numbers, even for full document prompts.
+        if not ranges:
+            job["suggestion"] = None
+            job["answer"] = f"当前文件中没有找到「{query}」，未添加批注。"
+            return
+        start, end = ranges[0]
+        suggestion.update(
+            version=doc.version, count=len(ranges), first=dict(start=start, end=end)
+        )
+        locations = ""
+        if doc.pdf_spans:
+            pages = []
+            i = 0
+            for number, (left, right) in enumerate(doc.pdf_spans, 1):
+                while i < len(ranges) and ranges[i][0] < left:
+                    i += 1
+                if i < len(ranges) and ranges[i][0] < right:
+                    pages.append(str(number))
+            if pages:
+                locations = "，位于第 " + "、".join(pages[:12]) + " 页"
+                if len(pages) > 12:
+                    locations += f"等 {len(pages)} 页"
+        area = "源码" if doc.format in ("html", "markdown") else "全文"
+        job["answer"] = f"本机在{area}中找到 {len(ranges)} 处「{query}」{locations}。"
+
     def worker(self, job, prompt, allowed, prefs, settings):
         revision = job["kind"] == "revision"
         with self.lock:
@@ -663,9 +726,7 @@ class Workspace:
                 doc = self.get(job["documentId"])
                 job["answer"] = answer
                 if job.get("suggestAction"):
-                    job["suggestion"] = validate_action(
-                        result.get("canvasAction"), job["target"]
-                    )
+                    self.suggest(job, doc, result.get("canvasAction"))
                 proposal = plan(doc, allowed, result, job["view"]) if revision else None
                 if proposal:
                     self.propose(job, doc, *proposal)

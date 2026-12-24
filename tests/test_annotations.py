@@ -6,11 +6,35 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from annotations import AnnotationStore
+from annotations import MAX_ITEMS, AnnotationStore, mark_ranges
 from errors import ReaderError
 from file_store import StoredFile
+
+
+class MatchTests(unittest.TestCase):
+    def test_pdf_layout_whitespace_and_case_but_never_between_pages(self):
+        a = "🧪 ABELIAN\n  group, abelian"
+        b = "group and abelian\u00a0group."
+        doc = SimpleNamespace(
+            format="pdf",
+            text=a + "\n\n" + b,
+            pdf_spans=[[0, len(a)], [len(a) + 2, len(a) + 2 + len(b)]],
+        )
+        ranges = mark_ranges(doc, "abelian group")
+        self.assertEqual(
+            [doc.text[i:j] for i, j in ranges],
+            ["ABELIAN\n  group", "abelian\u00a0group"],
+        )
+        self.assertEqual(mark_ranges(doc, "abelian group", exact=True), [])
+
+    def test_limit_counts_real_non_overlapping_matches(self):
+        doc = SimpleNamespace(format="markdown", text="x" * (MAX_ITEMS + 1))
+        with self.assertRaises(ReaderError):
+            mark_ranges(doc, "x")
+        self.assertEqual(len(mark_ranges(doc, "xx")), MAX_ITEMS // 2)
 
 
 class Annotations(unittest.TestCase):
@@ -45,6 +69,100 @@ class Annotations(unittest.TestCase):
         )
         if notify:
             self.store.changed()
+
+    def batch(self, ranges, **kwargs):
+        request = dict(revision=self.store.revision, kind="highlight", color="green")
+        return self.store.add_many(ranges=ranges, **dict(request, **kwargs))
+
+    def test_batch_persists_distinct_matches_once_without_changing_source(self):
+        original = self.path.read_bytes()
+        self.add(color="green")
+        self.add(start=2, end=5, quote="ABC", color="blue")
+        self.add(start=2, end=5, quote="ABC", color="green", kind="underline")
+        self.add(start=2, end=5, quote="ABC", color="green", note="笔记")
+        prior = self.store.view()
+        hits = [(2, 5), (8, 11), (2, 5), (0, 1)]
+        with patch.object(self.store, "_save", wraps=self.store._save) as save:
+            self.assertEqual(self.batch(hits), 2)
+            applied = self.store.view()
+            self.assertNotEqual(applied["revision"], prior["revision"])
+            self.assertEqual(applied["items"][:4], prior["items"])
+            self.assertEqual([r["quote"] for r in applied["items"][4:]], ["ABC", "🧪"])
+            self.assertEqual(self.batch(hits), 0)
+            self.assertEqual(self.batch([]), 0)
+            self.assertEqual(self.store.view(), applied)
+            save.assert_called_once()
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(self.doc.version, 0)
+        self.doc.close()
+        self.open()
+        self.assertEqual(self.store.view()["items"], applied["items"])
+
+    def test_batch_orphan_at_same_range_is_not_a_duplicate(self):
+        self.add(color="green")
+        self.replace(8, 11, "DEF")
+        self.assertEqual(self.batch([(8, 11)]), 1)
+        old, new = self.store.view()["items"]
+        self.assertTrue(old["orphaned"])
+        self.assertFalse(new["orphaned"])
+        self.assertEqual((old["quote"], new["quote"]), ("ABC", "DEF"))
+
+    def test_batch_rejects_invalid_or_stale_input_without_partial_writes(self):
+        stale = self.store.revision
+        self.add()
+        before, data = self.store.view(), self.sidecar.read_bytes()
+        for fields in (
+            dict(revision=stale),
+            dict(kind="note", note=" "),
+            dict(color="unknown"),
+            dict(note="a" * 8001),
+            dict(kind="unknown"),
+        ):
+            with self.subTest(fields=list(fields)), self.assertRaises(ReaderError):
+                self.batch([(2, 5)], **fields)
+        for bad in ((-1, 2), (2, 2), (True, 5), (8, 100), (1, 2), (8,), None):
+            with self.subTest(bad=bad), self.assertRaises(ReaderError):
+                self.batch([(2, 5), bad])
+        self.assertEqual(self.store.view(), before)
+        self.assertEqual(self.sidecar.read_bytes(), data)
+        self.replace(0, 1, "X", notify=False)
+        with self.assertRaises(ReaderError):
+            self.batch([(2, 5)])
+        self.assertEqual(self.sidecar.read_bytes(), data)
+
+    def test_batch_capacity_counts_only_new_marks_and_aborts_on_overflow(self):
+        self.replace(0, 0, "X" * (MAX_ITEMS + 1))
+        hits = [(i, i + 1) for i in range(MAX_ITEMS + 1)]
+        with self.assertRaises(ReaderError):
+            self.batch(hits)
+        self.assertFalse(self.sidecar.exists())
+        self.assertEqual(self.store.view()["items"], [])
+        self.assertEqual(self.batch(hits[:-1]), MAX_ITEMS)
+        self.assertEqual(self.batch(hits[:-1]), 0)
+        before, data = self.store.view(), self.sidecar.read_bytes()
+        with self.assertRaises(ReaderError):
+            self.batch(hits)
+        self.assertEqual(self.store.view(), before)
+        self.assertEqual(self.sidecar.read_bytes(), data)
+
+    def test_batch_disk_failure_keeps_existing_marks_and_revision(self):
+        self.add(color="green")
+        before, data = self.store.view(), self.sidecar.read_bytes()
+        for failure in (
+            patch("annotations.os.replace", side_effect=OSError("disk full")),
+            patch("annotations._MAX_BYTES", len(data) + 1),
+        ):
+            with failure, self.assertRaises(ReaderError):
+                self.batch([(0, 1), (2, 5)])
+            self.assertEqual(self.store.view(), before)
+            self.assertEqual(self.sidecar.read_bytes(), data)
+            self.assertFalse(list(self.root.glob(".weiw-annotations-*")))
+        self.sidecar.write_bytes(b"external changes")
+        for hits in ([(8, 11)], [(2, 5), (8, 11)]):
+            with self.assertRaises(ReaderError):
+                self.batch(hits)
+        self.assertEqual(self.store.view(), before)
+        self.assertEqual(self.sidecar.read_bytes(), b"external changes")
 
     def test_roundtrip_is_separate_and_portable(self):
         original = self.path.read_bytes()

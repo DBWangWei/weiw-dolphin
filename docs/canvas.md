@@ -64,6 +64,8 @@ python3 reader.py --workspace examples/workspace/brief.md examples/workspace/evi
 
 多文件工作台通过 [CanvasActions](../frontend/canvas_actions.js) 接入本地工具栏和右侧「动作」建议。阅读视图用 [Canvas 标记层](../frontend/canvas_marks.js) 绘制批注、遮盖和定位提示。源码可添加批注，预览中只画出能精确映射的标记。文件旁的 `原文件名.weiw.json` 在首次保存批注时创建，打开原文件时自动读取。遮盖是临时演示状态，可见区域投影略过遮盖文字，明确选择的原文、附近文字、全文和源码仍可包含它。
 
+要标记整个文件中的同一个词组，可以输入「高亮所有 ABC」，点 **动作**，检查匹配数后点 **采用动作**。本机服务根据 `query` 搜索原始正文，即使未勾选「全文」也可以批量添加批注。这个权限不包含替换正文。模型无法指定偏移量，也无需看到其他页面。可用 **查找 → 全部高亮** 跳过模型，按查找栏的精确匹配结果保存。
+
 [DESIGN.md](../DESIGN.md) 包含可运行示例、批注格式、重新定位规则、写入边界和后续设想。
 
 ## 可运行的 Canvas 接口

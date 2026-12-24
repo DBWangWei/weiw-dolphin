@@ -19,7 +19,7 @@
 | 用户想做什么 | 浏览器接口 | 作用范围与寿命 |
 | --- | --- | --- |
 | 修改正文 | `replace`、`insertBefore`、`insertAfter`、`delete`、`move`、`replaceAll` | 一份文件。接受后写磁盘、备份并生成正文版本 |
-| 留下阅读笔记 | `highlight`、`underline`、`strikeThrough`、`annotate`、`listAnnotations`、`updateAnnotation`、`removeAnnotation` | 同目录的独立批注文件。保存后重开自动加载，不生成正文版本 |
+| 留下阅读笔记 | `highlight`、`underline`、`strikeThrough`、`annotate`、`highlightAll`、`markAll`、`listAnnotations`、`updateAnnotation`、`removeAnnotation` | 同目录的独立批注文件。保存后重开自动加载，不生成正文版本 |
 | 控制显示 | `find`、`makeVisible`、`hide`、`show`、`revealNext`、`showAll`、`hiddenRanges`、`clearFocus` | 当前浏览器中该文件的当前版本。切换标签保留，刷新、关闭、正文换版后清空 |
 
 普通提问、后台修订和动作建议是三个不同入口。所有工具栏操作都能在没有模型的情况下使用。原来的 JSON 讲稿工作台继续使用自己的批注和版本机制，本页新增的工具栏适用于多文件工作台。
@@ -43,10 +43,22 @@
 }
 ```
 
-1. [模型协议](workspace_model.py)按请求构造允许列表。没有精确选区时只能建议 `find`、`makeVisible`、`showAll`、`revealNext` 或 `none`。精确选区另外允许 `highlight`、`underline`、`strike`、`note`、`hide`、`show`、`replace`、`insertBefore`、`insertAfter` 和 `delete`。勾选全文后可建议 `replaceAll`。移动目前由用户在源码中指定目标。
-2. [本机服务](workspace.py)校验动作名、参数和原始范围。只接受四个字符串字段。坐标来自提交时保存的选区。用户此时可以选别处、切换文件、继续提问。对原文的非重叠修改可以换算偏移，遇到重叠或无法验证的版本就拒绝执行。
+1. [模型协议](workspace_model.py)按请求构造允许列表。可建议 `find`、`makeVisible`、`showAll`、`revealNext`、下方的按短语批注，或返回 `none`。精确选区另外允许 `highlight`、`underline`、`strike`、`note`、`hide`、`show`、`replace`、`insertBefore`、`insertAfter` 和 `delete`。勾选全文后可建议 `replaceAll`。移动目前由用户在源码中指定目标。
+2. [本机服务](workspace.py)校验动作名、参数和原始范围。只接受四个字符串字段。单处操作的坐标来自提交时保存的选区。用户此时可以选别处、切换文件、继续提问。对原文的非重叠修改可以换算偏移，遇到重叠或无法验证的版本就拒绝执行。
 3. [界面](frontend/canvas_tools.js)在回答下显示操作、颜色和内容。采用写入建议时，服务从已记录的建议中重新取得参数，检查文件、打开编号和正文版本。批注另查批注版本。已采用的写入建议在重开后禁用。处于核对阶段的建议，放弃后可以重新采用。定位和显示动作可以重复执行。
 4. 服务端检查正文锁和确认策略。默认选区内自动写入，移动、全部替换和整篇改写需确认。可改为每次确认或无需确认。无论策略如何，其他引用文件都只读。批注与显示操作不占用正文写锁。
+
+### 为什么“把所有 abelian group 用绿色高亮”不需要先选字
+
+过去 `highlight` 只能接收一段已选原文。勾选「全文」会扩大模型可读的上下文，仍然没有办法表示“对每处匹配分别做标记”。现在模型只需提出一条按短语执行的建议。
+
+```json
+{"canvasAction":{"op":"highlightAll","query":"abelian group","color":"green","text":""},"answer":"建议用绿色高亮这个术语。"}
+```
+
+- **查找由本机执行。** `highlightAll`、`underlineAll`、`strikeAll` 和 `noteAll` 共用查询规则。最后一种必须提供笔记。工作台只在发起请求的文件中查找，引用文件不参与。用户只给出当前视窗时，模型仍可建议这个动作。只有点 **采用动作** 才会保存。
+- **范围可以核对。** 按字面找不重叠的子串，忽略大小写。英文复数里的同一短语也会命中。Markdown 和 HTML 使用源码，包含链接和标签。PDF 根据已核对的页边界逐页查找，允许词间的空格变成换行或多个空白。缺少页码映射时按提取文本匹配，保留原始空白。不会自动扩展同义词或做 OCR。
+- **数量由工作台计算。** 聊天卡片显示匹配数和可确认的页码。零处时没有采用按钮。收到回复和采用时都检查发起时的正文版本，采用时再查一遍。正文已变化就要求重新请求。相同位置、样式、颜色和笔记的有效标记会被跳过。新标记一次写入同一个批注文件，超过容量时整批取消。批注簿仍支持逐条修改和删除。
 
 ### 可直接调用的接口
 
@@ -71,6 +83,7 @@ a.clearFocus()
 - `find(text)` 在**原始正文**按大小写精确匹配，返回不重叠的全部范围。`makeVisible(text | range | location)` 滚动到文字的第一处、特定范围或指定位置，解除重叠遮盖。无法显示的源码命中会切换到源码视图。查找栏可前后跳转。
 - `hide(range)` 只接受能在阅读视图准确绘出的范围。重复或重叠遮盖会拒绝。遮盖保留排版，`show(range)` 解除与之交叠的整块遮盖，`revealNext()` 按添加顺序逐一显示。`read('visible', 'text')` 略过遮盖文字。**这项功能用于演示，不能保密或脱敏。** 剪贴板、源码、完整文档、显式选区、附近上下文和引用文件仍可能包含被遮住的内容。
 - 标记方法接收 `(range, color?, note?)`，文字批注使用 `annotate(range, note, color?)`。颜色可选 `yellow`、`green`、`blue`、`pink`、`purple`、`orange`。鼠标移到标记可读笔记。**批注簿**支持定位、改样式、改文字和删除。批注文字按纯文本显示。
+- 查找栏的 **全部高亮** 和 `await a.highlightAll("ABC", "green")` 均按 `find` 的大小写和空白精确匹配。通用接口为 `await a.markAll(query, kind, color, note)`，`kind` 可选 `highlight`、`underline`、`strike` 或 `note`。两个方法都返回 `{count, added}`，分别为命中数和新增批注数。
 - `replace(range, text)`、`insertBefore(range, text)`、`insertAfter(range, text)` 和 `delete(range)` 作用于选区。源码视图可用 `move(range, destination)`，位置按移动前的正文计算。界面要求目标文字唯一，移动到它前面。`replace('document', text)` 和 `replaceAll(query, text)` 明确授权处理本文件全文。返回的 Promise 完成表示请求已受理，仍可能等待核对。
 
 ### 保存与恢复

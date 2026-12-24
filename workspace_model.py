@@ -24,17 +24,25 @@ Return canvasAction={op,text,query,color}, all strings. No files, IDs, offsets o
 Unused fields are empty strings. Use op=none if unsupported. For highlight, underline, strike
 or note, color is yellow, green, blue, pink, purple or orange and text is an optional comment
 (required for note). These annotating actions, hide, show, replace, insertBefore, insertAfter
-and delete act on the supplied selection only. For replace and insert*, text is the new content
-only. For find or makeVisible, query is a literal search string. For replaceAll (whole file only),
+and delete act on the supplied selection only.
+For ALL occurrences of a specific phrase in the active file use highlightAll, underlineAll,
+strikeAll or noteAll, even in PDF preview or without a selection. Set query to the literal
+phrase only, color and text as for a single mark. This is ONE annotation action. The host
+searches locally, ignoring case and allowing PDF line wraps. Do not count occurrences yourself,
+ask for a manual selection, or use replaceAll for marks. Only suggest a file-wide mark when
+the user requests all occurrences. Never invent the phrase from unrelated context. Use none
+if asked for a semantic category, partial scope or exceptions you cannot express.
+For replace and insert*, text is the new content only. For find or makeVisible, query is a literal search string. For replaceAll (whole file only),
 query is the exact nonempty literal and text its replacement. showAll reveals hidden passages.
 revealNext reveals one. Never add active elements, external resources or scripts.
 Reference files are read-only. Explain the suggestion without claiming it has run."""
 
 MARKS = ("highlight", "underline", "strike", "note")
+BATCH_MARKS = {kind + "All": kind for kind in MARKS}
 
 
 def action_options(target):
-    ops = ["none", "find", "makeVisible", "revealNext", "showAll"]
+    ops = ["none", "find", "makeVisible", "revealNext", "showAll", *BATCH_MARKS]
     if target and target.get("whole"):
         ops.append("replaceAll")
     elif target:
@@ -58,13 +66,14 @@ def validate_action(item, target):
     if op == "none":
         return None
     result = {"op": op}
-    if op in ("find", "makeVisible", "replaceAll"):
+    if op in ("find", "makeVisible", "replaceAll") or op in BATCH_MARKS:
         result["query"] = clean_text(item["query"], 6000)
-    if op in MARKS:
+    kind = BATCH_MARKS.get(op, op)
+    if kind in MARKS:
         if item["color"] not in ("yellow", "green", "blue", "pink", "purple", "orange"):
             raise ReaderError("不支持这种批注颜色。")
         result["color"] = item["color"]
-        result["text"] = clean_text(item["text"], 8000, op != "note")
+        result["text"] = clean_text(item["text"], 8000, kind != "note")
     if op in ("replace", "replaceAll", "insertBefore", "insertAfter"):
         result["text"] = clean_text(
             item["text"], MAX_CONTEXT, op in ("replace", "replaceAll")

@@ -96,6 +96,12 @@ function createCanvasActions(host) {
     current();
     await host.post({ ...data, action, documentId, base, opened, view });
   }
+  async function markAll(query, kind, color='yellow', note='') {
+    const revision = current().annotations.revision;
+    const result = await host.post({action:'annotate', op:'addAll', documentId, base, opened,
+      view, query, kind, color, note, revision});
+    return result.batch;
+  }
   function add(r, kind, color='yellow', note='') {
     return post('annotate', {op:'add', ...quote(r), kind, color, note, revision:current().annotations.revision});
   }
@@ -117,6 +123,8 @@ function createCanvasActions(host) {
     clearFocus() { current(); scene.focus = null; host.controls(); },
     hiddenRanges() { current(); return scene.hidden.map(p => range(p.start,p.end)); },
     listAnnotations() { return current().annotations.items.map(item => ({ ...item })); },
+    markAll,
+    highlightAll: (query,c,n) => markAll(query,'highlight',c,n),
     highlight: (r,c,n) => add(r,'highlight',c,n),
     underline: (r,c,n) => add(r,'underline',c,n),
     strikeThrough: (r,c,n) => add(r,'strike',c,n),
