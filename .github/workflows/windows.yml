@@ -16,3 +16,12 @@ jobs:
           python-version: "3.12"
       - name: Test the reader and Windows launchers without a Codex account
         run: python -m unittest discover -v
+      - name: Check the Canvas contract against the slide adapter
+        run: npm exec --yes --package=typescript@5.9.3 -- tsc --allowJs --checkJs --noEmit --target ES2022 --module esnext --lib dom,es2022 frontend/canvas.d.ts frontend/slide_canvas.js
+        shell: cmd
+      - name: Exercise Canvas and chat together in Edge
+        env:
+          WEIW_TEST_BROWSER: msedge
+        run: |
+          python -m pip install playwright==1.58.0
+          python -m tests.canvas_browser -v

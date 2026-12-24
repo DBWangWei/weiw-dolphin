@@ -252,6 +252,7 @@ class Reader:
                     parts = self.locate(job["request"]["origin"], state)
                 jobs.append({**job, "locked": parts})
             state.update(
+                documentId=self.doc_id,
                 jobs=jobs,
                 serial=self.serial,
                 preferences=preferences,
@@ -447,6 +448,9 @@ class Reader:
             self.serial += 1
 
     def action(self, raw):
+        # Existing single-document clients have a per-reader token but no ID.
+        if raw.get("documentId", self.doc_id) != self.doc_id:
+            raise ReaderError("请求来自另一份文档，未写入。请切回原文档。")
         with self.lock:
             state = self.journal.state()
             ver = state["version"]

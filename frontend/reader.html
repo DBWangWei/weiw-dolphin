@@ -201,6 +201,7 @@
   {{PANEL}}
   <script type="application/json" id="readerBlocks">{{READER_BLOCKS}}</script>
   <script type="application/json" id="localSnapshot">{{LOCAL_SNAPSHOT}}</script>
+  <script data-workshop>{{SLIDE_CANVAS_JS}}</script>
   <script>
     (() => {
       'use strict';
@@ -308,7 +309,10 @@
       addEventListener('resize', trackPage);
       markPage(0);
       show(state.blocks);
-      window.workshop = { state, info, elements, show, updateText: show };
+      const { canvas, bridge } = createSlideCanvas({
+        state, info, elements, root: content, menu, toolbar: get('toolbar'), show, exportDocument,
+      });
+      window.workshop = { state, canvas, bridge };
     })();
   </script>
   <script data-workshop>{{CHAT_JS}}</script>
