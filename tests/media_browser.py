@@ -27,6 +27,7 @@ class MediaBrowserTests(WorkspaceBrowserCase):
             arg=tag,
         )
         self.assertIsNone(player.evaluate("el => el.error?.message"))
+        expect(p.locator("#mediaSelect")).to_be_enabled()
         return player
 
     def open_audio(self):
@@ -41,8 +42,15 @@ class MediaBrowserTests(WorkspaceBrowserCase):
         return path
 
     def at_time(self, ms):
+        # A newly remounted canvas may report its pending seek target before
+        # the player has loaded metadata. Verify the actual playback position.
+        expect(self.page.locator("#mediaSelect")).to_be_enabled()
         self.page.wait_for_function(
-            "t => Math.abs(canvasActions.getLocation()?.anchor.timeMs - t) <= 5",
+            """t => {
+              const player = document.querySelector('#canvas audio, #canvas video');
+              return player?.readyState >= 1 && Math.abs(player.currentTime * 1000 - t) <= 5
+                && Math.abs(canvasActions.getLocation()?.anchor.timeMs - t) <= 5;
+            }""",
             arg=ms,
         )
 
