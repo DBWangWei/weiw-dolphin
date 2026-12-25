@@ -15,7 +15,9 @@ from document import packed
 from errors import ReaderError
 from preferences import _now
 
-SWITCHES = ("session", "python", "bash", "autoMarks")
+BASE_SWITCHES = ("session", "python", "bash", "autoMarks")
+NETWORK_SWITCHES = ("pythonNetwork", "bashNetwork")
+SWITCHES = (*BASE_SWITCHES, "shared", "web", *NETWORK_SWITCHES)
 
 
 def _record(seq, job, stamp, kind, payload):
@@ -157,11 +159,26 @@ class AgentJournal:
                 )
         with self._write_lock, closing(sqlite3.connect(self.path)) as db:
             self._mirror(db, doc_id)
-        return (
-            json.loads(row[0])
-            if row
-            else dict.fromkeys(SWITCHES, False) | {"revision": 0, "id": None}
-        )
+        # Existing workspaces gain no new permissions on upgrade.
+        config = dict.fromkeys(SWITCHES, False)
+        config.update(revision=0, id=None, sharedPath="", sharedIdentity=None)
+        if row:
+            config.update(json.loads(row[0]))
+        return config
+
+    def network_usage(self, doc_id):
+        """Include pre-upgrade web actions and dismissed or interrupted tasks."""
+        usage = {}
+        with closing(sqlite3.connect(self.path)) as db:
+            for job, kind, data in db.execute(
+                "SELECT job,kind,CASE WHEN kind='network.sent' THEN data END "
+                "FROM agent_events WHERE document=? AND kind IN ('web.request','web.result','network.sent')",
+                (doc_id,),
+            ):
+                tool = json.loads(data).get("tool") if data else "web"
+                if tool in ("python", "bash", "web"):
+                    usage.setdefault(job, set()).add(tool)
+        return usage
 
     def save(self, doc_id, cfg):
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -169,24 +186,54 @@ class AgentJournal:
                 "INSERT OR REPLACE INTO agent_config VALUES(?,?)", (doc_id, packed(cfg))
             )
 
-    def configure(self, doc_id, old, raw, backend):
+    def configure(self, doc_id, old, raw, backend, *, folder=None):
         if type(raw.get("revision")) is not int or raw["revision"] != old["revision"]:
             raise ReaderError("设置已更新，请重新打开设置。")
         if (
-            any(type(raw.get(k)) is not bool for k in SWITCHES)
+            any(type(raw.get(k)) is not bool for k in BASE_SWITCHES)
+            or any(
+                type(raw.get(k, False)) is not bool
+                for k in ("shared", "web", *NETWORK_SWITCHES)
+            )
             or type(raw.get("reset", False)) is not bool
         ):
             raise ReaderError("请核对智能助手设置。")
         if (raw["python"] or raw["bash"]) and not backend:
             raise ReaderError("本机没有可用的隔离环境。未在宿主系统执行代码。")
-        config = {k: raw[k] for k in SWITCHES}
-        reset = raw.get("reset") or not config["session"]
+        config = {k: raw.get(k, False) for k in SWITCHES}
+        confirmed = raw.get("networkConfirmed", [])
+        if not isinstance(confirmed, list) or any(
+            k not in NETWORK_SWITCHES for k in confirmed
+        ):
+            raise ReaderError("请核对联网权限。")
+        for key in NETWORK_SWITCHES:
+            if config[key] and not config[key.removesuffix("Network")]:
+                raise ReaderError("必须先开启相应的编程工具才能授权联网。")
+            if config[key] and not old.get(key) and key not in confirmed:
+                raise ReaderError("开启程序联网前请先确认风险提示。")
+        if config["shared"] and folder is None:
+            raise ReaderError("请先选择共享目录。")
+        config["sharedPath"] = str(folder.path) if folder else old["sharedPath"]
+        config["sharedIdentity"] = folder.identity if folder else old["sharedIdentity"]
+        changed = any(
+            config[k] != old.get(k, False) for k in ("shared", "web", *NETWORK_SWITCHES)
+        ) or (config["shared"] and config["sharedIdentity"] != old["sharedIdentity"])
+        reset = raw.get("reset") or not config["session"] or changed
         config.update(revision=old["revision"] + 1, id=None if reset else old["id"])
         config["since"] = (
             _now() if reset or not old["session"] else old.get("since", "")
         )
         self.save(doc_id, config)
-        self.append(doc_id, "", "session", dict(config, id=None, reset=bool(reset)))
+        self.append(
+            doc_id,
+            "",
+            "session",
+            {
+                **{k: config[k] for k in (*SWITCHES, "revision", "sharedPath")},
+                "reset": bool(reset),
+                "id": None,
+            },
+        )
         return config
 
     def append(self, doc_id, job, kind, data):

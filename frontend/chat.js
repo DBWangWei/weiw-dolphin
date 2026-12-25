@@ -606,7 +606,7 @@
     clearTimeout(scheduled);
     scheduled = setTimeout(poll, delay ?? (activeJobs().length ? 360 : document.hidden ? 12000 : 3000));
   }
-  const offlineMsg = '本机服务已断开，请重新启动 WeiW Reader 并打开新生成的链接。';
+  const offlineMsg = '本机服务已断开，请重新启动 dolphin 并打开新生成的链接。';
   async function poll() {
     if (polling || detached) return;
     polling = true;
@@ -754,7 +754,7 @@
     );
     const a = node('a');
     a.href = url;
-    a.download = 'weiw-reader-history-v' + version + '.json';
+    a.download = 'dolphin-history-v' + version + '.json';
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 3000);
   };

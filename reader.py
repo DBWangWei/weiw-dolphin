@@ -21,18 +21,19 @@ from pathlib import Path
 from codex_client import respond
 from document import (
     ROOT,
-    asset,
     atomic_write,
     clean_text,
     document_id,
     load_document,
     packed,
     render_document,
+    themed_page,
     validate_changes,
 )
 from errors import ReaderError
 from file_lock import acquire_lock, release_lock
 from history import Conflict, Journal
+from media_source import MEDIA_TYPES, byte_range, media_ticket
 from preferences import Preferences, _now
 from ranges import (
     RangeConflict,
@@ -45,6 +46,7 @@ from ranges import (
 )
 from scope import check_scope
 from templates import Templates
+from version import APP_VERSION
 
 PORT = 45683
 
@@ -176,7 +178,7 @@ class Reader:
 
     def prompt_editor(self):
         config = packed(dict(token=self.token, items=self.templates.entries()))
-        return asset("prompts.html").replace("{{CONFIG}}", config).encode()
+        return themed_page("prompts.html").replace("{{CONFIG}}", config).encode()
 
     # Methods of Reader. Only the journal commit and range reservation need the lock.
     @staticmethod
@@ -531,6 +533,7 @@ def workspace_build():
         "frontend/*.html",
         "frontend/*.css",
         "frontend/*.js",
+        "frontend/*.png",
         "frontend/pdfjs.zip",
     ):
         for path in sorted(ROOT.glob(pattern)):
@@ -547,7 +550,7 @@ class ReaderServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "WeiW-Reader"
+    server_version = f"dolphin/{APP_VERSION}"
 
     def log_message(self, *args):
         pass
@@ -559,9 +562,7 @@ class Handler(BaseHTTPRequestHandler):
             and self.headers.get("Origin", "http://" + host) == "http://" + host
         )
 
-    def reply(self, status, body, mime="application/json; charset=utf-8"):
-        if not isinstance(body, bytes):
-            body = packed(body).encode()
+    def _headers(self, status, mime, length, extra=()):
         self.send_response(status)
         viewer = hasattr(self.server.reader, "pdf_resource") and (
             self.path == "/" or self.path.startswith("/pdfjs/")
@@ -570,6 +571,8 @@ class Handler(BaseHTTPRequestHandler):
             "'unsafe-inline' 'self' 'wasm-unsafe-eval'" if viewer else "'unsafe-inline'"
         )
         extras = "worker-src 'self'; font-src 'self' data: blob:;" if viewer else ""
+        player = self.path == "/" and hasattr(self.server.reader, "media_resource")
+        media = "'self' data: blob:" if player else "data: blob:"
         for name, value in [
             ("Content-Type", mime),
             ("Cache-Control", "no-store"),
@@ -579,12 +582,20 @@ class Handler(BaseHTTPRequestHandler):
             ("Cross-Origin-Resource-Policy", "same-origin"),
             (
                 "Content-Security-Policy",
-                f"default-src 'none'; script-src {scripts}; {extras} style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                f"default-src 'none'; script-src {scripts}; {extras} style-src 'unsafe-inline'; img-src data: blob:; media-src {media}; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
             ),
-            ("Content-Length", str(len(body))),
+            ("Content-Length", str(length)),
+            *extra,
         ]:
             self.send_header(name, value)
         self.end_headers()
+
+    def reply(self, status, body, mime="application/json; charset=utf-8"):
+        if not isinstance(body, bytes):
+            body = packed(body).encode()
+        self._headers(status, mime, len(body))
+        if self.command == "HEAD":
+            return
         try:
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
@@ -635,16 +646,79 @@ class Handler(BaseHTTPRequestHandler):
             self.headers.get("X-Reader", "").encode(), self.server.reader.token.encode()
         )
 
+    def _media(self):
+        r = self.server.reader
+        path, _, query = self.path.partition("?")
+        if not self.authorized() or not (
+            self.has_token()
+            or secrets.compare_digest(
+                query.encode(), b"ticket=" + media_ticket(path, r.token).encode()
+            )
+        ):
+            return self.reply(403, {})
+        try:
+            stream, mime = r.media_resource(path)
+        except ReaderError as exc:
+            return self.reply(409, {"error": str(exc)})
+        # Do not keep a workspace lock while the browser plays or seeks.
+        with stream:
+            try:
+                size = os.fstat(stream.fileno()).st_size
+                status, start, stop = 200, 0, size
+                extra = [("Accept-Ranges", "bytes")]
+                if (
+                    self.command == "GET"
+                    and "Range" in self.headers
+                    and "If-Range" not in self.headers
+                ):
+                    try:
+                        start, stop = byte_range(self.headers["Range"], size)
+                    except ValueError:
+                        extra.append(("Content-Range", f"bytes */{size}"))
+                        return self._headers(416, mime, 0, extra)
+                    status = 206
+                    extra.append(("Content-Range", f"bytes {start}-{stop - 1}/{size}"))
+                remaining = stop - start
+                self._headers(status, mime, remaining, extra)
+                if self.command == "HEAD":
+                    return
+                stream.seek(start)
+                while remaining:
+                    chunk = stream.read(min(128 * 1024, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+            except OSError:
+                # Seeking often cancels an earlier request mid-stream.
+                self.close_connection = True
+
+    def do_HEAD(self):
+        if not self.check():
+            return self.reply(403, {})
+        if hasattr(self.server.reader, "media_resource") and self.path.startswith(
+            "/media/"
+        ):
+            return self._media()
+        return self.reply(404, {})
+
     def do_GET(self):
         if not self.check():
             return self.reply(403, {})
         r = self.server.reader
         if self.path == "/identity":
             return self.reply(
-                200, {"id": self.server.identity, "build": self.server.build}
+                200,
+                {
+                    "id": self.server.identity,
+                    "build": self.server.build,
+                    "version": APP_VERSION,
+                },
             )
         if self.path.startswith("/start/") and self.enter():
             return
+        if hasattr(r, "media_resource") and self.path.startswith("/media/"):
+            return self._media()
         if hasattr(r, "pdf_resource") and self.path.startswith("/pdfjs/"):
             if not self.authorized():
                 return self.reply(403, {})
@@ -752,11 +826,12 @@ class Handler(BaseHTTPRequestHandler):
 
 def parse_args(argv=None):
     opt = argparse.ArgumentParser()
+    opt.add_argument("--version", action="version", version=f"dolphin {APP_VERSION}")
     opt.add_argument(
         "files",
         nargs="*",
         type=Path,
-        help="讲稿 JSON 或工作台 HTML，或多份 Markdown / HTML / TXT / PDF",
+        help="讲稿 JSON 或工作台 HTML，或多份 Markdown / HTML / TXT / PDF / 音视频文件",
     )
     modes = opt.add_mutually_exclusive_group()
     modes.add_argument(
@@ -774,12 +849,17 @@ def parse_args(argv=None):
     args.source = args.files[0] if args.files else None
     if not args.demo and args.source:
         suffix = args.source.suffix.lower()
-        if len(args.files) > 1 or suffix in (
-            ".md",
-            ".markdown",
-            ".txt",
-            ".pdf",
-            ".htm",
+        if (
+            len(args.files) > 1
+            or suffix in MEDIA_TYPES
+            or suffix
+            in (
+                ".md",
+                ".markdown",
+                ".txt",
+                ".pdf",
+                ".htm",
+            )
         ):
             args.workspace = True
         elif suffix == ".html" and not args.workspace:
@@ -862,12 +942,12 @@ def main():
         httpd.build = build
         if args.workspace:
             httpd.reader = Workspace(paths, args.data_dir)
-            print("WeiW Reader · 文件工作台")
+            print(f"dolphin {APP_VERSION} · 文件工作台")
             print("接受修订后自动写回。PDF 另存为重排副本。")
             print("本机版本与恢复副本目录", args.data_dir / "files")
         else:
             httpd.reader = Reader(source, args.data_dir)
-            print("WeiW Reader ·", source.name)
+            print(f"dolphin {APP_VERSION} ·", source.name)
             print("本机讲稿副本与历史目录", httpd.reader.output.parent)
         print("保留此窗口以使用对话，按 Control + C 停止。")
         httpd.seen = time.monotonic()

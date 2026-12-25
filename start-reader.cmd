@@ -11,7 +11,7 @@ if not errorlevel 1 (
     set "reader_python=python"
     goto launch
 )
-echo WeiW Reader requires Python 3.9 or later. Install Python for Windows
+echo dolphin requires Python 3.9 or later. Install Python for Windows
 echo from https://www.python.org/downloads/windows/ and reopen this file.
 pause
 exit /b 1

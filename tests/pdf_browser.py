@@ -42,6 +42,62 @@ class PdfBrowserTests(WorkspaceBrowserCase):
         expect(text).to_be_in_viewport()
         return layer
 
+    def test_hover_long_note_scrolls_independently_and_retains_selection(self):
+        p = self.page
+        note = "核对标题\n" + ("测试文字与 <em> 标签。\n" * 360) + "批注结尾"
+        p.evaluate(
+            """text => canvasActions.annotate(canvasActions.find("FRONT")[0],text,"blue")""",
+            note,
+        )
+        mark = p.locator('.pdf-page .canvas-mark[data-kind="note"]')
+        expect(mark).to_be_visible()
+        self.select("ABC", '.pdf-page[data-page="1"] .textLayer')
+        rect = mark.bounding_box()
+        p.mouse.move(rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
+        panel = p.get_by_role("dialog", name="阅读批注")
+        body = panel.get_by_role("region", name="批注全文")
+        expect(panel).to_be_in_viewport(ratio=1)
+        self.assertEqual(body.text_content(), note)
+        expect(panel.locator("em")).to_have_count(0)
+        box = body.bounding_box()
+        p.mouse.move(
+            box["x"] + box["width"] / 2, box["y"] + box["height"] / 2, steps=14
+        )
+        p.mouse.wheel(0, 100000)
+        p.wait_for_function("""() => {
+            const el = document.querySelector('.canvas-mark-tooltip [role="region"]');
+            return el && el.scrollTop > 0 && el.scrollHeight-el.scrollTop<=el.clientHeight+2;
+        }""")
+        expect(panel).to_be_visible()
+        self.assertEqual(mark.bounding_box(), rect)
+        expect(p.locator("#quoteText")).to_have_text("ABC")
+        p.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        expect(p.locator("#quoteText")).to_have_text("ABC")
+        self.assertEqual(self.pdf.read_bytes(), self.original)
+
+    def test_theme_does_not_move_or_recolor_pdf_annotation_data(self):
+        p = self.page
+        p.evaluate("""async () => {
+          const [r] = canvasActions.find("FRONT");
+          await canvasActions.highlight(r, "green");
+        }""")
+        sheet = p.locator('.pdf-page[data-page="1"] canvas')
+        mark = p.locator('.pdf-page .canvas-mark[data-color="green"]')
+        expect(mark).to_be_visible()
+        box = mark.bounding_box()
+        expect(sheet).to_have_css("mix-blend-mode", "multiply")
+        p.click("#theme")
+        p.click('[data-theme-id="dark"]')
+        expect(sheet).not_to_have_css("filter", "none")
+        self.assertEqual(box, mark.bounding_box())
+        p.click("#theme")
+        p.click('[data-theme-id="light"]')
+        expect(sheet).to_have_css("mix-blend-mode", "normal")
+        expect(sheet).to_have_css("filter", "none")
+        self.assertEqual(box, mark.bounding_box())
+        self.assertEqual(self.pdf.read_bytes(), self.original)
+
     def test_pdf_render_zoom_navigation_and_visible_context(self):
         p = self.page
         first = '.pdf-page[data-page="1"] canvas'
@@ -113,6 +169,8 @@ class PdfBrowserTests(WorkspaceBrowserCase):
                 dict(op="marks", marks=[mark], count=1),
             ),
         ) as model:
+            p.check("#whole")
+            p.select_option("#actAccess", "annotate")
             p.fill("#query", "自动把所有提到abelian group的地方用绿色highlight")
             p.click("#agentAction")
             expect(p.locator(".suggestion")).to_contain_text("批注 · 1 处")
@@ -217,7 +275,7 @@ class PdfBrowserTests(WorkspaceBrowserCase):
         self.select("Introduction", layer)
         expect(p.locator("#scope")).to_contain_text("只读选区")
         p.fill("#query", "改写")
-        expect(p.locator("#revMode")).to_be_disabled()
+        expect(p.locator("#agentAction")).to_be_disabled()
         p.evaluate(
             'async () => {for (const r of canvasActions.find("OpenAI")) await canvasActions.highlight(r,"green");}'
         )
@@ -242,7 +300,7 @@ class PdfBrowserTests(WorkspaceBrowserCase):
         layer = self.on_page(1, "FRONT")
         self.select("ABC", layer)
         p.fill("#query", "这里是什么意思？")
-        expect(p.locator("#revMode")).to_be_disabled()
+        expect(p.locator("#agentAction")).to_be_disabled()
         expect(p.locator("#whole")).to_be_disabled()
         p.click("#submitChat")
         expect(p.locator(".reply")).to_have_count(1)
@@ -301,7 +359,7 @@ class PdfBrowserTests(WorkspaceBrowserCase):
         layer = self.on_page(2, "核对实验建议")
         self.select("实测有助于判断", layer)
         p.fill("#query", "改得简明一些")
-        expect(p.locator("#revMode")).to_be_enabled()
+        expect(p.locator("#agentAction")).to_be_enabled()
         p.click("#sourceView")
         expect(p.locator("#canvas textarea")).to_be_visible()
         p.click("#previewView")

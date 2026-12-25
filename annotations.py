@@ -11,11 +11,9 @@ from pathlib import Path
 
 from document import clean_text
 from errors import ReaderError
-from workspace_model import current_span
+from workspace_model import COLORS, MARKS, current_span
 
 _FORMAT = "weiw-reader.annotations"
-_KINDS = ("highlight", "underline", "strike", "note")
-_COLORS = ("red", "yellow", "green", "blue", "pink", "purple", "orange")
 _MAX_BYTES = 8 * 1024 * 1024
 MAX_ITEMS = 2000
 _LIMIT = "每个文档最多保存 2,000 条批注，文件大小上限为 8 MiB。"
@@ -82,7 +80,7 @@ def _read(path):
 
 
 def _style(item):
-    if item["kind"] not in _KINDS or item["color"] not in _COLORS:
+    if item["kind"] not in MARKS or item["color"] not in COLORS:
         raise ValueError("unknown annotation type or color")
     clean_text(item["note"], 8000, empty=item["kind"] != "note")
 
@@ -215,29 +213,21 @@ def _relocate(items, before, version, doc, operation=None):
     return moved
 
 
-class AnnotationStore:
-    """The workspace serializes edits and calls changed() after each source commit."""
+class SidecarStore:
+    """One atomic, revision-checked sidecar per file, shared by the adapters."""
 
     def __init__(self, doc):
         self.doc = doc
         self.path = doc.path.with_name(doc.name + ".weiw.json")
         self._items = {}
         self._data = None
-        self._text = doc.text
         self._version = doc.version
-        self._digest = _hash(doc.text)
         self.revision = secrets.token_hex(16)
         self.warning = ""
         try:
             self._data = _read(self.path)
             if self._data is not None:
-                self._items = _decode(self._data, self._text, self._digest)
-                if self._version and any(
-                    i["textHash"] != self._digest for i in self._items.values()
-                ):
-                    # Recover a source save interrupted before its sidecar was updated.
-                    old = doc.at(self._version - 1)
-                    self._items = _relocate(self._items, old, self._version - 1, doc)
+                self._load_items(self._data)
         except ReaderError as exc:
             self.warning = str(exc)
         except OSError:
@@ -245,19 +235,8 @@ class AnnotationStore:
         except (ValueError, TypeError, RecursionError):
             self.warning = _INVALID
 
-    def _orphaned(self, item):
-        return item["textHash"] != self._digest or (
-            self._text[item["start"] : item["end"]] != item["quote"]
-        )
-
-    def view(self):
-        items = []
-        for item in self._items.values():
-            row = item.copy()
-            del row["textHash"]
-            row["orphaned"] = self._orphaned(item)
-            items.append(row)
-        return dict(revision=self.revision, items=items, warning=self.warning)
+    def _load_items(self, data):
+        raise NotImplementedError
 
     def _check_disk(self):
         try:
@@ -272,7 +251,7 @@ class AnnotationStore:
             raise ReaderError(self.warning)
         data = (
             json.dumps(
-                dict(format=_FORMAT, version=1, items=list(items.values())),
+                dict(format=self.format, version=1, items=list(items.values())),
                 ensure_ascii=False,
                 indent=2,
             )
@@ -319,6 +298,40 @@ class AnnotationStore:
         self._save(items)
         self._items = items
         self.revision = secrets.token_hex(16)
+
+
+class AnnotationStore(SidecarStore):
+    """Text annotations are relocated after each source commit."""
+
+    format = _FORMAT
+
+    def __init__(self, doc):
+        self._text = doc.text
+        self._digest = _hash(doc.text)
+        super().__init__(doc)
+
+    def _load_items(self, data):
+        self._items = _decode(data, self._text, self._digest)
+        if self._version and any(
+            i["textHash"] != self._digest for i in self._items.values()
+        ):
+            # Recover a source save interrupted before its sidecar was updated.
+            old = self.doc.at(self._version - 1)
+            self._items = _relocate(self._items, old, self._version - 1, self.doc)
+
+    def _orphaned(self, item):
+        return item["textHash"] != self._digest or (
+            self._text[item["start"] : item["end"]] != item["quote"]
+        )
+
+    def view(self):
+        items = []
+        for item in self._items.values():
+            row = item.copy()
+            del row["textHash"]
+            row["orphaned"] = self._orphaned(item)
+            items.append(row)
+        return dict(revision=self.revision, items=items, warning=self.warning)
 
     def _new_item(self, start, end, style):
         item = dict(

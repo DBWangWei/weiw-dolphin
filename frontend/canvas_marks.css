@@ -14,10 +14,11 @@
 .canvas-mark[data-color="pink"] { --ink-mark:#cb3960; --fill-mark:#ff8da1 }
 .canvas-mark[data-color="purple"] { --ink-mark:#7942bb; --fill-mark:#c7a2ff }
 .canvas-mark[data-color="orange"] { --ink-mark:#ce540a; --fill-mark:#ffac60 }
-.canvas-mark[data-kind="highlight"] { background:var(--fill-mark); opacity:.45 }
+.canvas-mark[data-kind="highlight"] { background:var(--fill-mark); opacity:var(--tm-annotation-opacity) }
+:root:not([data-theme="sepia"],[data-theme="light"]) .canvas-mark { --ink-mark:var(--fill-mark) }
 .canvas-mark[data-kind="underline"] { border-bottom:2px solid var(--ink-mark) }
-.canvas-mark[data-kind="strike"] {
-  background:linear-gradient(var(--ink-mark),var(--ink-mark)) center / 100% 2px no-repeat;
+.canvas-mark[data-kind="strike"]::after {
+  content:""; position:absolute; inset-inline:0; top:calc(50% - 1px); height:2px; background:var(--ink-mark);
 }
 .canvas-mark[data-kind="note"] {
   border-bottom:2px dotted var(--ink-mark);
@@ -25,16 +26,32 @@
 }
 .canvas-mark.has-note::before {
   content:""; position:absolute; left:-3px; top:-3px; width:6px; height:6px;
-  border-radius:50%; background:var(--ink-mark); box-shadow:0 0 0 1px white;
+  border-radius:50%; background:var(--ink-mark); outline:1px solid var(--tm-bg);
 }
-.canvas-mark[data-kind="focus"] { outline:2px solid #147f73; background:#48c4b226 }
+.canvas-mark[data-kind="focus"] { outline:2px solid var(--tm-focus); background:var(--tm-primary-tint) }
 .canvas-mark[data-kind="hidden"] {
-  background:#556875; box-shadow:0 0 0 1px #556875;
+  background:var(--tm-text-faint); outline:1px solid var(--tm-text-faint);
   forced-color-adjust:none; z-index:1;
 }
 .canvas-mark-tooltip {
-  position:fixed; pointer-events:none; user-select:none; z-index:999;
-  max-width:min(320px,90vw); max-height:min(220px,40vh); overflow:hidden;
-  padding:9px 12px; font-size:14px; line-height:1.55; color:white; background:#183548;
-  border-radius:7px; box-shadow:0 4px 18px #102a4026; white-space:pre-wrap; overflow-wrap:anywhere;
+  position:fixed; z-index:999; display:flex; flex-direction:column;
+  width:max-content; min-width:min(190px,calc(100vw - 16px)); max-width:min(440px,calc(100vw - 16px));
+  color:var(--tm-text); background:var(--tm-elevated); overflow:hidden;
+  border:1px solid var(--tm-border); border-radius:var(--tm-radius-lg);
+  box-shadow:0 5px 22px color-mix(in srgb,var(--tm-text) 16%,transparent);
+}
+.canvas-mark-tooltip header {
+  display:flex; align-items:center; gap:10px; padding:5px 6px 5px 14px;
+  border-bottom:1px solid var(--tm-border-subtle); color:var(--tm-primary-ink);
+  font-size:13px; font-weight:600; user-select:none;
+}
+.canvas-mark-tooltip small { font-weight:400 }
+.canvas-mark-tooltip button {
+  border:none; background:transparent; margin-left:auto; width:28px; min-height:28px;
+  padding:0; color:var(--tm-text); font:20px/1 system-ui;
+}
+.canvas-mark-tooltip [role="region"] {
+  min-height:0; max-height: min(460px,55dvh); overflow:auto; overscroll-behavior:contain;
+  padding:10px 14px 14px; font-size:15px; line-height:1.65; white-space:pre-wrap;
+  overflow-wrap:anywhere; user-select:text; outline-offset:-3px;
 }

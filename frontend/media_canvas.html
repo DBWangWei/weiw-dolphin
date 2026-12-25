@@ -1,0 +1,40 @@
+<template id="mediaTemplate">
+  <section class="media-canvas" aria-label="媒体播放器">
+    <div class="media-body">
+      <div class="media-title">
+        <span class="media-type"></span><strong></strong><time></time>
+      </div>
+      <div class="media-stage"></div>
+      <p class="media-error error" role="alert" hidden></p>
+      <section class="media-clip" aria-label="选择时间段">
+        <div class="media-line">
+          <strong>时间段</strong><output id="mediaSelected">在时间轴上拖动选取</output>
+          <button id="mediaPreview" disabled>播放选段</button>
+          <button id="mediaClear" disabled>清除</button>
+        </div>
+        <div class="media-track" title="点击跳转，拖动选择时间段" aria-hidden="true">
+          <div class="media-markers"></div>
+          <span class="media-region" hidden></span><span class="media-cursor"></span>
+        </div>
+        <div class="media-line media-bounds">
+          <label>起点 <input id="mediaStart" type="number" min="0" step="0.001" inputmode="decimal" placeholder="秒" aria-label="起点（秒）"></label>
+          <button id="mediaIn" title="把当前播放位置设为起点">取当前</button>
+          <label>终点 <input id="mediaEnd" type="number" min="0" step="0.001" inputmode="decimal" placeholder="秒" aria-label="终点（秒）"></label>
+          <button id="mediaOut" title="把当前播放位置设为终点">取当前</button>
+          <button id="mediaSelect">选取时间段</button>
+        </div>
+      </section>
+      <section class="media-notes" aria-label="时间批注">
+        <div class="media-line">
+          <strong id="mediaNoteLabel">时间批注</strong><span class="media-count"></span>
+          <select id="mediaColor" aria-label="时间批注颜色"></select>
+          <button id="mediaCancel" hidden>取消编辑</button>
+          <button id="mediaSave" class="primary" disabled>保存批注</button>
+        </div>
+        <textarea id="mediaNote" rows="2" maxlength="8000" aria-labelledby="mediaNoteLabel" placeholder="选取时间段后，写下批注…"></textarea>
+        <p class="media-warning error" hidden></p>
+        <div class="media-list"></div>
+      </section>
+    </div>
+  </section>
+</template>

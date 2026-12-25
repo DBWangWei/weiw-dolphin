@@ -1,5 +1,97 @@
 'use strict';
 
+// One non-modal reader per workspace, shared by all visible PDF pages.
+// Keep it outside the text layer so scrolling and copying a note cannot alter
+// the document range or the PDF glyph map.
+const canvasNoteReader = (() => {
+  const popup = document.createElement('section');
+  popup.className = 'canvas-mark-tooltip';
+  popup.setAttribute('role', 'dialog');
+  popup.setAttribute('aria-label', '阅读批注');
+  const header = document.createElement('header');
+  const hint = document.createElement('small');
+  hint.textContent = '滚动阅读';
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.textContent = '×';
+  close.title = '关闭批注 (Esc)';
+  close.setAttribute('aria-label', '关闭批注');
+  header.append('批注', hint, close);
+  const body = document.createElement('div');
+  body.tabIndex = 0;
+  body.setAttribute('role', 'region');
+  body.setAttribute('aria-label', '批注全文');
+  popup.append(header, body);
+
+  let anchor, timer, manual = false;
+  function keepOpen() {
+    clearTimeout(timer);
+    timer = undefined;
+  }
+  function dismiss(restore = false) {
+    keepOpen();
+    const trigger = restore && manual ? anchor : null;
+    anchor = null;
+    manual = false;
+    popup.remove();
+    body.textContent = '';
+    trigger?.focus({preventScroll:true});
+  }
+  function leave() {
+    if (manual || timer !== undefined) return;
+    // Allow travel across the small gap from an underlined word to its note.
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (!popup.contains(document.activeElement)) dismiss();
+    }, 350);
+  }
+  function show(el, text, {fromList = false, x = null} = {}) {
+    if (!fromList && (manual || popup.contains(document.activeElement))) return;
+    keepOpen();
+    if (anchor === el && body.textContent === text) return;
+    manual = fromList;
+    anchor = el;
+    body.textContent = text;
+    body.scrollTop = 0;
+    const rect = el.getBoundingClientRect();
+    const below = innerHeight - rect.bottom, above = rect.top;
+    popup.style.maxHeight = Math.max(100, Math.max(above, below) - 16) + 'px';
+    document.body.append(popup);
+    const {width, height} = popup.getBoundingClientRect();
+    const left = (x ?? rect.left + rect.width / 2) - width / 2;
+    const top = below >= height + 16 || below >= above ? rect.bottom + 6 : rect.top - height - 6;
+    popup.style.left = Math.max(8, Math.min(left, innerWidth - width - 8)) + 'px';
+    popup.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + 'px';
+    hint.hidden = body.scrollHeight <= body.clientHeight;
+    if (manual) body.focus({ preventScroll:true });
+  }
+  close.onclick = () => dismiss(true);
+  popup.onpointerenter = keepOpen;
+  popup.onpointerleave = leave;
+  function outside(e) {
+    if (anchor && !popup.contains(e.target)) dismiss();
+  }
+  document.addEventListener('pointerdown', outside, true);
+  document.addEventListener('focusin', outside, true);
+  document.addEventListener('keydown', e => {
+    if (anchor && e.key === 'Escape' && !e.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      dismiss(true);
+    }
+  }, true);
+  // Scrolling the note itself (or an unrelated pane) must not close it.
+  document.addEventListener('scroll', e => {
+    if (anchor && e.target instanceof Node && e.target.contains(anchor)) dismiss();
+  }, true);
+  window.addEventListener('resize', () => dismiss());
+  return {
+    show,
+    leave: host => { if (host.contains(anchor)) leave(); },
+    hide: host => { if (host.contains(anchor)) dismiss(); }
+  };
+})();
+
 // Render above the original nodes. Splitting text nodes here would invalidate both
 // DOM selections and the PDF.js glyph map. Each supplied range spans one text node.
 function createCanvasMarks(host, rangesFor, rectsFor = null) {
@@ -10,36 +102,22 @@ function createCanvasMarks(host, rangesFor, rectsFor = null) {
   const { signal } = events;
   const masks = new Map();
   const notes = [];
-  let entries = [], signature, tooltip;
-
-  function dismiss() {
-    tooltip?.remove();
-    tooltip = null;
-  }
+  let entries = [], signature;
+  const dismiss = () => canvasNoteReader.hide(layer);
+  const leave = () => canvasNoteReader.leave(layer);
   function hover(event) {
-    if (event.buttons || !notes.length || event.pointerType === 'touch') return dismiss();
+    if (event.buttons || !notes.length || event.pointerType === 'touch') return;
     const hit = el => {
       const rect = el.getBoundingClientRect();
       return event.clientX >= rect.left && event.clientX <= rect.right &&
         event.clientY >= rect.top && event.clientY <= rect.bottom;
     };
-    const texts = new Set();
-    for (const { el, note } of notes) if (hit(el)) texts.add(note);
-    if (!texts.size) return dismiss();
+    const hits = notes.filter(({el}) => hit(el));
+    if (!hits.length) return leave();
     // Notes behind a covered passage must not give away its contents on hover.
     for (const el of layer.querySelectorAll('[data-kind="hidden"]')) if (hit(el)) return dismiss();
-    if (!tooltip) {
-      tooltip = document.createElement('div');
-      tooltip.className = 'canvas-mark-tooltip';
-      tooltip.setAttribute('role', 'tooltip');
-      document.body.append(tooltip);
-    }
-    const value = [...texts].join('\n');
-    if (value !== tooltip.textContent) tooltip.textContent = value;
-    const { width, height } = tooltip.getBoundingClientRect();
-    tooltip.style.left = Math.max(8, Math.min(event.clientX + 8, innerWidth - width - 8)) + 'px';
-    tooltip.style.top = Math.max(8, event.clientY + height + 20 > innerHeight
-      ? event.clientY - height - 12 : event.clientY + 12) + 'px';
+    const texts = new Set(hits.map(item => item.note));
+    canvasNoteReader.show(hits[0].el, [...texts].join('\n\n'), {x:event.clientX});
   }
 
   // Exclude masked characters from the viewport projection. A document read
@@ -114,14 +192,11 @@ function createCanvasMarks(host, rangesFor, rectsFor = null) {
   observer.observe(host);
   document.fonts.addEventListener('loadingdone', paint, { signal });
   host.addEventListener('pointermove', hover, { signal });
-  host.addEventListener('pointerleave', dismiss, { signal });
-  host.addEventListener('pointerdown', dismiss, { signal });
+  host.addEventListener('pointerleave', leave, { signal });
   // The overlay follows its host. Nested horizontal scrolling (code blocks)
   // moves text independently and requires fresh geometry.
   host.addEventListener('scroll', event => event.target === host ? dismiss() : paint(),
     { capture:true, signal });
-  document.addEventListener('scroll', dismiss, { capture:true, signal });
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') dismiss(); }, { signal });
 
   function decorate(items, hidden, focus) {
     const next = items.filter(item => !item.orphaned);

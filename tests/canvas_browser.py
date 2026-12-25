@@ -79,6 +79,24 @@ class CanvasTests(unittest.TestCase):
             [start, end],
         )
 
+    def test_slide_theme_and_compact_toolbar(self):
+        p = self.page
+        self.assertEqual(p.locator("#theme").get_attribute("value"), "sepia")
+        p.click("#theme")
+        p.click('[data-theme-id="dark"]')
+        p.reload()
+        self.assertEqual(p.locator("#theme").get_attribute("value"), "dark")
+        self.assertEqual(p.locator("html").get_attribute("data-theme"), "dark")
+        for width in (320, 375, 420, 700, 900, 1280):
+            p.set_viewport_size({"width": width, "height": 720})
+            self.assertTrue(
+                p.locator("#toolbar").evaluate(
+                    "el => el.scrollWidth <= el.clientWidth"
+                ),
+                width,
+            )
+        self.assertFalse(self.errors)
+
     def test_projection_and_location(self):
         p = self.page
         p.add_style_tag(content="#s07 { margin-top: 800px }")

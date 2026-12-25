@@ -69,6 +69,41 @@ class ActionTests(WorkspaceBrowserCase):
         self.assertEqual(len(self.w.view()["documents"][0]["history"]), 1)
         self.model.assert_not_called()
 
+    def test_note_reader_on_narrow_screen_keyboard_and_masked_hover(self):
+        p = self.page
+        p.set_viewport_size(dict(width=320, height=640))
+        note = "首行\n" + "A" * 7000 + "\n末行"
+        p.evaluate(
+            """text => canvasActions.annotate(canvasActions.find("ABC")[0],text,"blue")""",
+            note,
+        )
+        expect(p.locator("#annotationList b")).to_have_text("1")
+        p.click("#annotationList")
+        p.get_by_role("button", name="阅读", exact=True).press("Enter")
+        panel = p.get_by_role("dialog", name="阅读批注")
+        body = panel.get_by_role("region", name="批注全文")
+        expect(body).to_be_focused()
+        expect(panel).to_be_in_viewport(ratio=1)
+        self.assertEqual(body.text_content(), note)
+        self.assertTrue(body.evaluate("el=>el.scrollWidth<=el.clientWidth"))
+        p.keyboard.press("End")
+        p.wait_for_function(
+            """() => document.querySelector('.canvas-mark-tooltip [role="region"]').scrollTop>0"""
+        )
+        p.keyboard.press("Escape")
+        expect(panel).to_have_count(0)
+        expect(p.locator("#annotationList")).to_be_focused()
+        p.keyboard.press("Enter")
+        p.get_by_role("button", name="阅读", exact=True).click()
+        expect(body).to_be_visible()
+        self.assertEqual(body.evaluate("el=>el.scrollTop"), 0)
+        panel.get_by_role("button", name="关闭批注").click()
+        expect(panel).to_have_count(0)
+        p.evaluate('canvasActions.hide(canvasActions.find("ABC")[0])')
+        rect = p.locator('.canvas-mark[data-kind="hidden"]').bounding_box()
+        p.mouse.move(rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2)
+        expect(panel).to_have_count(0)
+
     def test_unsaved_preview_and_failed_annotation_keep_the_right_text(self):
         p = self.page
         self.select("ABC")
@@ -161,7 +196,7 @@ class ActionTests(WorkspaceBrowserCase):
         expect(p.locator("#quoteText")).to_have_text("参考值")
         self.assertEqual(self.a.read_text(encoding="utf-8"), self.source)
 
-    def test_adopt_preview_is_reusable_only_after_discard(self):
+    def test_act_goes_directly_to_review_and_can_be_resubmitted_after_discard(self):
         p = self.page
         p.select_option("#policy", "always")
         self.model.return_value = dict(
@@ -171,18 +206,19 @@ class ActionTests(WorkspaceBrowserCase):
         self.select("ABC")
         p.fill("#query", "补上后缀")
         p.click("#agentAction")
-        adopt = p.locator(".adoptAction")
-        adopt.click()
-        expect(adopt).to_have_text("等待确认")
         p.click(".reviewChange")
+        expect(p.locator(".adoptAction")).to_have_count(0)
         p.click("#discard")
-        expect(adopt).to_be_enabled()
-        adopt.click()
+        expect(p.locator(".reviewChange")).to_have_count(0)
+        self.assertEqual(self.a.read_text(encoding="utf-8"), self.source)
+        self.select("ABC")
+        p.fill("#query", "补上后缀")
+        p.press("#query", "Control+Enter")
         p.click(".reviewChange")
         p.click("#approve")
-        expect(adopt).to_have_text("已采用")
+        expect(p.locator("#version")).to_have_text("v1")
         p.reload()
-        expect(adopt).to_be_disabled()
+        expect(p.locator(".reviewChange")).to_have_count(0)
         self.assertEqual(self.a.read_text(encoding="utf-8").count("后缀"), 1)
 
     def test_edit_and_search_require_current_mount_and_respect_policy(self):

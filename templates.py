@@ -23,7 +23,17 @@ class Templates:
         if directory.resolve() == DEFAULTS.resolve():
             raise ReaderError("数据目录不能是仓库根目录。请指定单独的 --data-dir。")
         self.workspace = workspace
-        self.modes = dict(MODES, action="画布动作建议") if workspace else MODES
+        self.modes = (
+            dict(
+                MODES,
+                question="Ask · 提问",
+                action="Act · 选择操作",
+                media="音视频 · 时间与批注",
+                revision="Act · 正文修订补充",
+            )
+            if workspace
+            else MODES
+        )
         self.directory = directory
         directory.mkdir(parents=True, exist_ok=True)
 
@@ -37,7 +47,7 @@ class Templates:
             raise ReaderError("未知的提示词模式。")
         prefix = (
             "workspace_"
-            if self.workspace and name in ("common", "revision", "action")
+            if self.workspace and name in ("common", "revision", "action", "media")
             else ""
         )
         return prefix + name + ".md"
@@ -84,7 +94,7 @@ class Templates:
             return self._entry(name)
 
     def capture(self, kind, followup, learn):
-        names = ["common", kind]
+        names = ["common", "action", "revision"] if kind == "act" else ["common", kind]
         if followup:
             names.append("followup")
         names.append("preferences")

@@ -1,29 +1,36 @@
 /* Page chrome lives outside the selectable PDF text. */
-.pdf-view { height:100%; display:flex; flex-direction:column; background:#e8edee }
+.pdf-view { height:100%; display:flex; flex-direction:column; background:var(--tm-bg-deep) }
 .pdf-toolbar {
   display:flex; flex-wrap:wrap; flex:none; gap:6px; align-items:center; justify-content:center;
-  padding:5px 10px; background:var(--soft); border-bottom:1px solid #cfdadb;
-  color:var(--ink); font:13px/1.4 system-ui,sans-serif; user-select:none; font-variant-numeric:tabular-nums;
+  padding:5px 10px; background:var(--tm-bg-deep); border-bottom:1px solid var(--tm-border);
+  color:var(--tm-text); font:13px/1.4 system-ui,sans-serif; user-select:none; font-variant-numeric:tabular-nums;
 }
 .pdf-toolbar button { height:28px; min-height:28px; min-width:28px; padding:2px 6px; background:transparent; border-color:transparent }
-.pdf-toolbar button:hover:not(:disabled) { background:white; border-color:var(--rule) }
+.pdf-toolbar button:hover:not(:disabled) { background:var(--tm-surface); border-color:var(--tm-border-subtle) }
 .pdf-toolbar svg { width:16px; height:16px; stroke:currentColor; fill:none; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round }
 .pdf-page-number {
-  font:inherit; width:3.5em; color:inherit; background:white; text-align:center;
-  border:1px solid #cbd8da; border-radius:5px; height:26px; padding:0 4px;
+  font:inherit; width:3.5em; color:inherit; background:var(--tm-surface); text-align:center;
+  border:1px solid var(--tm-border); border-radius:5px; height:26px; padding:0 4px;
 }
-.pdf-count { color:var(--muted) }
+.pdf-count { color:var(--tm-text-muted) }
 .pdf-scale { text-align:center; min-width:3.6em }
-.pdf-divider { height:17px; margin-inline:6px; width:1px; background:#c8d5d8 }
-.pdf-toolbar .pdf-fit { color:var(--teal); gap:5px }
+.pdf-divider { height:17px; margin-inline:6px; width:1px; background:var(--tm-border) }
+.pdf-toolbar .pdf-fit { color:var(--tm-primary-ink); gap:5px }
 .pdf-scroll { overflow:auto; flex:1; padding:18px 0; min-height:0; overscroll-behavior:contain; scrollbar-width:thin }
 .pdf-stack { width:max-content; min-width:100%; padding:0 20px; display:flex; align-items:center; flex-direction:column; gap:18px }
 .pdf-page {
-  background:white; box-shadow:0 1px 4px #152e3a26,0 5px 18px #152e3a0b;
+  background:var(--tm-bg); outline:1px solid var(--tm-border);
   position:relative; isolation:isolate; flex:none; overflow:hidden;
 }
-.pdf-status { padding:32px 20px; max-width:44em; margin:auto; text-align:center; color:var(--muted); user-select:none }
+.pdf-status { padding:32px 20px; max-width:44em; margin:auto; text-align:center; color:var(--tm-text-muted); user-select:none }
 .pdf-page canvas { width:100%; height:100%; display:block; user-select:none }
+/* Tint only the PDF raster. Keep text geometry and annotation colors independent. */
+@media screen and (forced-colors:none) {
+  .pdf-page canvas {
+    mix-blend-mode:var(--tm-pdf-blend);
+    filter:var(--tm-pdf-filter);
+  }
+}
 /* PDF.js TextLayer sets per-span metrics and rotation via these CSS variables. */
 .pdf-page .textLayer {
   position:absolute; inset:0; overflow:clip; text-align:initial; line-height:1;
@@ -40,12 +47,12 @@
   transform-origin:0 0; font-size:calc(var(--text-scale-factor) * var(--font-height,0px));
   transform:rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(calc(1 / var(--min-font-size)));
 }
-.pdf-page .textLayer ::selection { background:#058d8052; color:transparent }
+.pdf-page .textLayer ::selection { background:color-mix(in srgb, var(--tm-primary) 32%, transparent); color:transparent }
 .pdf-page .textLayer br::selection { background:transparent }
-.pdf-page .canvas-mark[data-kind="quote"] { background:#00a78d38 }
-.pdf-page .canvas-mark[data-kind="pending"] { background:#eda02752 }
+.pdf-page .canvas-mark[data-kind="quote"] { background:var(--tm-primary-tint) }
+.pdf-page .canvas-mark[data-kind="pending"] { background:var(--tm-warning-tint) }
 .pdf-editor { font:17px/1.95 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
-  padding:clamp(20px,4vw,54px) max(calc((100% - 42em) / 2),24px) 15vh; background:white }
+  padding:clamp(20px,4vw,54px) max(calc((100% - 42em) / 2),24px) 15vh; background:var(--tm-bg) }
 @media (max-width:540px) {
   .pdf-toolbar { gap:2px; padding:3px 2px }
   .pdf-divider { margin-inline:1px }

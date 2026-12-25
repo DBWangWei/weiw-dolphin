@@ -1,10 +1,16 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>提示词编辑器 · WeiW Reader</title>
+<meta name="theme-color">
+<link id="appIcon" rel="icon" type="image/png" sizes="256x256" href="data:image/png;base64,{{APP_ICON}}">
+  <title>提示词编辑器 · dolphin</title>
+<script>{{THEME_JS}}</script>
 <style>
-*{box-sizing:border-box}body{background:#f6f6f1;color:#193e40;margin:0;font:16px/1.7 system-ui,sans-serif}main{max-width:920px;margin:auto;padding:clamp(18px,5vw,60px) 24px}header,.bar,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{border-bottom:1px solid #cad8d4;justify-content:space-between;padding-bottom:10px;color:#41625b;letter-spacing:.08em}h1{font:600 32px/1.2 Georgia,serif;margin:32px 0 10px}p,small{color:#536962;margin:0 0 24px}button,select,textarea{font:inherit;color:inherit;background:white;border:1px solid #bacbc5;border-radius:7px;padding:7px 14px}button,select,summary{cursor:pointer}button:disabled{opacity:.5;cursor:default}button.primary{background:#135c53;color:white;border-color:#135c53}textarea,pre{width:100%;padding:18px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}textarea{margin:16px 0 6px;resize:vertical;min-height:34vh}details{border-top:1px solid #cad8d4;margin-top:24px;padding:14px 0}pre{background:#efefe9;font:inherit}#status{color:#995229}a{color:inherit}#counter{margin-left:auto}button:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #81b9a9}
-</style></head><body>
-<main><header><strong>WeiW Reader</strong><span>本机设置</span></header>
+{{THEME_CSS}}
+*{box-sizing:border-box}body{background:var(--tm-bg);color:var(--tm-text);margin:0;font:16px/1.7 system-ui,sans-serif}main{max-width:920px;margin:auto;padding:clamp(18px,5vw,60px) 24px}header,.bar,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{border-bottom:1px solid var(--tm-border-subtle);justify-content:space-between;padding-bottom:10px;color:var(--tm-primary-ink);letter-spacing:.08em}h1{font:600 32px/1.2 Georgia,serif;margin:32px 0 10px}p,small{color:var(--tm-text-muted);margin:0 0 24px}button,select,textarea{font:inherit;color:inherit;background:var(--tm-surface);border:1px solid var(--tm-border);border-radius:7px;padding:7px 14px}button,select,summary{cursor:pointer}button:enabled:hover{background:var(--tm-hover)}button.primary:enabled{background:var(--tm-primary);color:var(--tm-on-primary);border-color:var(--tm-primary)}button.primary:enabled:hover{filter:brightness(1.08)}textarea,pre{width:100%;padding:18px;line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere}textarea{margin:16px 0 6px;resize:vertical;min-height:34vh}details{border-top:1px solid var(--tm-border-subtle);margin-top:24px;padding:14px 0}pre{background:var(--tm-bg-deep);font:inherit}#status{color:var(--tm-warning-ink)}a{color:inherit}#counter{margin-left:auto}button:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--tm-focus)}
+
+{{ABOUT_CSS}}</style></head><body>
+<main><header>{{BRAND}}<span>本机设置</span>{{THEME_PICKER}}
+    {{ABOUT_BUTTON}}</header>
 <h1>编辑提示词</h1>
 <p>每次请求会组合通用规则、当前模式和相关补充规则。保存后，使用同一数据目录的所有讲稿从下一次提交起生效。已经排队的任务沿用原模板。模板会随请求发给模型，请勿填写密钥或敏感资料。</p>
 <div class="bar"><label for="mode">模板</label><select id="mode"></select><span id="source"></span><span id="counter"></span></div>
@@ -12,7 +18,8 @@
 <footer><button id="save" class="primary">保存到本机</button><button id="reset">恢复仓库默认值</button><span id="status" role="status"></span></footer>
 <details><summary>对照默认模板</summary><pre id="default"></pre></details>
 <p>直接写自然语言即可。例如在问答模式中加入「先用两句话解释直觉，再列出需要核实的数据」。引用的正文和偏好由程序另行附加，无需写占位符。修改模板无法放开跨页写入权限。</p>
-</main><script id="config" type="application/json">{{CONFIG}}</script><script>
+</main>{{ABOUT_DIALOG}}
+<script id="config" type="application/json">{{CONFIG}}</script><script>
 const $=id=>document.getElementById(id), cfg=JSON.parse($('config').textContent);
 $('config').remove();
 const mode=$('mode'), draft=$('draft'), statusText=$('status');

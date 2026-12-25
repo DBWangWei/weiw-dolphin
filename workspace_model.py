@@ -1,6 +1,7 @@
 """Resolve quotes to one source. Native model actions cannot supply coordinates or paths."""
 
 import html
+from dataclasses import dataclass
 
 from codex_client import CONTRACT, QUESTION
 from document import clean_text, packed
@@ -19,33 +20,95 @@ the user explicitly requests changes to it. Do not add active elements, external
 All reference files are read-only. If unsupported, explain why in answer and return edits: []."""
 
 
-ACTION_RULES = """Recommend one direct canvasAction or request a tool to compute individual operations.
-For a direct action only use canvasActions listed in the input.
-Return canvasAction={op,text,query,color}, all strings. No files, IDs, offsets or commands.
-Unused fields are empty strings. Use op=none if unsupported. For highlight, underline, strike
-or note, color is yellow, red, green, blue, pink, purple or orange and text is an optional comment
-(required for note). These annotating actions, hide, show, replace, insertBefore, insertAfter
-and delete act on the supplied selection only.
-For replace and insert*, text is the new content only. For find and makeVisible give a literal query.
-revealNext reveals one hidden range. For multiple occurrences or semantic filtering use the Python tool if supplied.
-Without Python return none and explain how to enable Python under 设置. A normal question is not an action.
-If using a tool, return op=none with unused fields empty. Do not ask for confirmation in prose.
-Never add active elements, external resources or scripts.
-Reference files are read-only. Explain the suggestion without claiming it has run."""
-
 MARKS = ("highlight", "underline", "strike", "note")
+COLORS = ("yellow", "red", "green", "blue", "pink", "purple", "orange")
+CONTENT = (
+    "replace",
+    "insertBefore",
+    "insertAfter",
+    "delete",
+    "rewriteNearby",
+    "rewriteDocument",
+)
+
+ACTION_RULES = """Choose ONE canvasAction from canvasActions, based on the user's intent.
+Return canvasAction={op,text,query,color}, all strings. Never put edits, paths, offsets or IDs in canvasAction.
+Unused fields must be empty strings. For unsupported requests use op=none and explain the missing permission.
+For a tool call use op=none. Never claim an operation already ran. References are read-only.
+For find and makeVisible give a literal query. revealNext reveals one hidden range.
+For highlight, underline, strike or note, color is %s and text is an optional comment (required for note).
+A direct annotation, hide or show acts on the exact selection. For multiple occurrences use the authorized
+Python canvas module. Never apply a document-wide request to just one excerpt. If needed explain how to
+enable Python, select 全文 or increase write access. Never add scripts, active elements or external resources.
+For a rewrite, prefer replace with ONLY the replacement for selected. insertBefore/insertAfter take only
+the inserted text. delete removes selected. Never send empty replacement text. If rewriteNearby is listed, use it only for necessary continuity,
+returning before + selected + after in text, with unchanged parts verbatim and the selection edited.
+rewriteDocument requires the complete rewritten document in text. Preserve markup and use outputFormat.
+If the proposed changes exceed this turn's scope, return none. Never infer consent from earlier turns.""" % ", ".join(
+    COLORS
+)
 
 
-def action_options(target):
-    ops = ["none", "find", "makeVisible", "revealNext"]
-    if target and not target.get("whole"):
-        ops.extend(
-            [*MARKS, "hide", "show", "replace", "insertBefore", "insertAfter", "delete"]
-        )
-    return ops
+@dataclass(frozen=True)
+class ActGrant:
+    """A per-turn ceiling computed from the verified target, never from the model."""
+
+    access: str
+    ops: tuple
+    offset: int
+    whole: bool
+    rules = ACTION_RULES
+
+    def validate(self, item):
+        return validate_action(item, self)
+
+    @property
+    def program_marks(self):
+        return self.may_mark
+
+    @property
+    def may_mark(self):
+        return self.access in ("annotate", "edit")
+
+    @property
+    def may_replace_source(self):
+        return self.whole and self.access == "edit"
 
 
-def validate_action(item, target):
+def act_grant(doc, view, target, access, *, legacy=False, mask_state="empty"):
+    if access not in ("view", "annotate", "edit"):
+        raise ReaderError("请核对 Act 写入权限。")
+    whole = bool(target and target.get("whole"))
+    if target is None:
+        access = "view"
+    # Presentation state is browser-local. This hint can only filter view
+    # operations and never confers authority to annotate or edit the file.
+    if mask_state not in ("empty", "elsewhere", "overlap"):
+        raise ReaderError("请重新获取当前视图的遮盖状态。")
+    ops = ["none", "find", "makeVisible"]
+    if legacy or (view == "preview" and mask_state != "empty"):
+        ops.append("revealNext")
+    if target and not whole:
+        if legacy:
+            ops.extend(("hide", "show"))
+        elif view == "preview":
+            ops.append("show" if mask_state == "overlap" else "hide")
+        if access in ("annotate", "edit"):
+            ops.extend(MARKS)
+        if access == "edit":
+            ops.extend(("replace", "insertBefore", "insertAfter", "delete"))
+            if (
+                not legacy
+                and not (doc.format == "html" and view == "preview")
+                and (target["start"] or target["end"] < len(doc.text))
+            ):
+                ops.append("rewriteNearby")
+    elif whole and access == "edit" and not legacy and len(doc.text) <= MAX_CONTEXT:
+        ops.append("rewriteDocument")
+    return ActGrant(access, tuple(ops), target["start"] if target else 0, whole)
+
+
+def validate_fields(item, ops):
     """Accept only typed suggestions. Coordinates are never supplied by Codex."""
     if (
         not isinstance(item, dict)
@@ -54,29 +117,31 @@ def validate_action(item, target):
     ):
         raise ReaderError("动作建议的格式不正确。")
     op = item["op"]
-    if op not in action_options(target):
+    if op not in ops:
         raise ReaderError("建议超出当前允许的操作范围。")
+    return op
+
+
+def validate_action(item, grant):
+    op = validate_fields(item, grant.ops)
+    if (
+        (item["query"] and op not in ("find", "makeVisible"))
+        or (item["color"] and op not in MARKS)
+        or (item["text"] and op not in MARKS and (op not in CONTENT or op == "delete"))
+    ):
+        raise ReaderError("动作包含与操作不符的参数，未执行。")
     if op == "none":
         return None
     result = {"op": op}
     if op in ("find", "makeVisible"):
         result["query"] = clean_text(item["query"], 6000)
-    kind = op
-    if kind in MARKS:
-        if item["color"] not in (
-            "yellow",
-            "red",
-            "green",
-            "blue",
-            "pink",
-            "purple",
-            "orange",
-        ):
+    if op in MARKS:
+        if item["color"] not in COLORS:
             raise ReaderError("不支持这种批注颜色。")
         result["color"] = item["color"]
-        result["text"] = clean_text(item["text"], 8000, kind != "note")
-    if op in ("replace", "insertBefore", "insertAfter"):
-        result["text"] = clean_text(item["text"], MAX_CONTEXT, op == "replace")
+        result["text"] = clean_text(item["text"], 8000, op != "note")
+    if op in CONTENT and op != "delete":
+        result["text"] = clean_text(item["text"], MAX_CONTEXT)
     return result
 
 
@@ -140,8 +205,10 @@ def prepare(
     settings,
     *,
     surroundings=None,
-    suggest=False,
+    grant=None,
     tool_rules="",
+    has_sandbox=False,
+    media=None,
 ):
     """Freeze context on submission. No implicit other files, full source, or transcript."""
     preview_html = view == "preview" and doc.format == "html"
@@ -157,7 +224,10 @@ def prepare(
     )
     if parent:
         data.update(parent)
-    if target is None:
+    if media is not None:
+        data["media"] = media
+        data["outputFormat"] = "text"
+    elif target is None:
         if revision:
             raise ReaderError(
                 "选区无法精确映射到当前源码，只能提问。请重新选取或切换到源码。"
@@ -166,7 +236,7 @@ def prepare(
     else:
         a, b = target["start"], target["end"]
         if target.get("whole"):
-            if suggest and tool_rules:
+            if has_sandbox and not revision and len(doc.text) > MAX_CONTEXT:
                 data["sourceSnapshot"] = dict(
                     name="source.txt", characters=len(doc.text), version=doc.version
                 )
@@ -201,9 +271,23 @@ def prepare(
             after=clean_text(surroundings.get("after"), NEAR, True),
         )
     data["allowed"] = list(allowed) if revision else []
-    if suggest:
-        data["canvasActions"] = action_options(target)
+    if grant:
+        data.update(
+            canvasActions=grant.ops,
+            writeAccess=grant.access,
+            annotationColors=COLORS if grant.may_mark else [],
+        )
     payload = packed(data)
+    if (
+        len(payload) > MAX_CONTEXT
+        and has_sandbox
+        and not revision
+        and "document" in data
+    ):
+        data["sourceSnapshot"] = dict(
+            name="source.txt", characters=len(data.pop("document")), version=doc.version
+        )
+        payload = packed(data)
     if len(payload) > MAX_CONTEXT:
         raise ReaderError("本次上下文超过 10 万字符，请缩小选区或减少引用文件。")
     prompt = "\n\n".join(
@@ -212,11 +296,11 @@ def prepare(
             CONTRACT
             if not tool_rules
             else tool_rules + "\n" + CONTRACT.split("\n", 1)[1],
-            ACTION_RULES if suggest else REVISION if revision else QUESTION,
+            grant.rules if grant else REVISION if revision else QUESTION,
             payload,
         )
     )
-    return prompt, allowed if revision else {}
+    return prompt, allowed if revision or (grant and grant.access == "edit") else {}
 
 
 def plan(doc, allowed, result, view):

@@ -1,4 +1,4 @@
-"""Short-lived, offline tool sessions. Never run model code in the reader.
+"""Isolated tool sessions with optional brokered HTTP. Never run model code in the reader.
 
 The application supplies a private text snapshot and validates the proposed
 changes it reads back. No host document path is accepted here.
@@ -19,6 +19,7 @@ import threading
 import time
 from pathlib import Path
 
+import sandbox_http
 from errors import ReaderError
 
 _MIB = 1024 * 1024
@@ -137,11 +138,19 @@ _LIMITS = _RESOURCE_LIMITS + "os.execv(sys.argv[1], sys.argv[1:])"
 _PYTHON = """
 import sys
 sys.path.insert(0, '.')
-exec(compile(sys.stdin.buffer.read(), '<sandbox>', 'exec'), {'__name__': '__main__'})
+stream = sys.stdin.buffer
+source = stream.read(int(stream.readline())) if sys.argv[-1] == '--reader-http' else stream.read()
+exec(compile(source, '<sandbox>', 'exec'), {'__name__': '__main__'})
 """
 
 
-def _mac_command(root, name):
+# In a brokered invocation stdin contains exactly one framed source program
+# followed by responses. The trusted bootstrap runs *inside* the OS sandbox.
+_BASH_HTTP = "IFS= read -r -d '' __weiw_program && eval \"$__weiw_program\""
+_HTTP_WALL = 35
+
+
+def _mac_command(root, name, *, http=False):
     profile = _PROFILE
     params = {"WORK": str(root)}
     if name == "python":
@@ -149,9 +158,22 @@ def _mac_command(root, name):
         lib = framework / "lib" / ("python" + framework.name)
         params.update(LIB=framework / "Python3", STDLIB=lib, SITE=lib / "site-packages")
         profile += _PYTHON_PROFILE
-        cmd = [str(framework / _INTERPRETER), "-IBS", "-X", "utf8", "-c", _PYTHON]
+        cmd = [
+            str(framework / _INTERPRETER),
+            "-IBS",
+            "-X",
+            "utf8",
+            "-c",
+            _PYTHON,
+            *(["--reader-http"] if http else []),
+        ]
     else:
-        cmd = ["/bin/bash", "--noprofile", "--norc", "-s"]
+        cmd = [
+            "/bin/bash",
+            "--noprofile",
+            "--norc",
+            *(["-c", _BASH_HTTP] if http else ["-s"]),
+        ]
     params["PROGRAM"] = cmd[0]
     # Select the native universal binaries even under a Rosetta Homebrew.
     arm = (
@@ -181,12 +203,12 @@ def _check_storage(root):
                 raise ReaderError(_SIZE_ERROR)
 
 
-def _wait_mac(proc, root):
+def _wait_mac(proc, root, timeout=None):
     # Darwin does not enforce RLIMIT_AS. Sample the resident size in
     # proc_taskinfo instead, and cap the aggregate scratch directory.
     info = ctypes.create_string_buffer(128)
     inspect = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidinfo
-    deadline = time.monotonic() + _WALL_SECONDS
+    deadline = time.monotonic() + (timeout or _WALL_SECONDS)
     while proc.poll() is None:
         if time.monotonic() >= deadline:
             raise ReaderError("工具运行超时，已终止。")
@@ -198,8 +220,113 @@ def _wait_mac(proc, root):
     _check_storage(root)
 
 
-def _run_mac(root, name, script):
+def _exchange(proc, name, data, broker, errors):
+    # All input here is untrusted, including the frame boundaries. Nothing
+    # from the guest can select another tool or grant more permissions.
+    marker, end = sandbox_http.FRAME, sandbox_http.END
+    account = bytearray()
+
+    def collect(chunk):
+        account.extend(chunk[: max(0, _MAX_OUTPUT + 1 - len(account))])
+
+    try:
+        with proc.stdin as channel:
+            channel.write(sandbox_http.program(name, data))
+            channel.flush()
+            buffer = b""
+            while chunk := proc.stderr.read1(8192):
+                buffer += chunk
+                while buffer:
+                    index = buffer.find(marker)
+                    if index < 0:
+                        keep = len(marker) - 1
+                        collect(buffer[:-keep])
+                        buffer = buffer[-keep:]
+                        break
+                    collect(buffer[:index])
+                    buffer = buffer[index:]
+                    stop = buffer.find(end, len(marker))
+                    if (
+                        len(buffer) if stop < 0 else stop
+                    ) > sandbox_http.MAX_FRAME + len(marker):
+                        raise ReaderError("程序联网参数过长。")
+                    if stop < 0:
+                        break
+                    response = broker.handle(name, buffer[len(marker) : stop])
+                    channel.write(response)
+                    channel.flush()
+                    buffer = buffer[stop + len(end) :]
+            collect(buffer)
+    except BrokenPipeError:
+        pass
+    except Exception as exc:
+        errors.append(exc)
+        if proc.poll() is None:
+            proc.kill()
+    return account
+
+
+def _run_http(cmd, name, data, broker, *, root=None, env=None, container=None):
+    # stdout and stderr must both be drained while the sandbox is waiting
+    # for an HTTP reply. Keep the original CPU, memory and output caps.
+    out, err, errors = bytearray(), bytearray(), []
+    with subprocess.Popen(
+        cmd,
+        cwd=root,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        close_fds=True,
+        start_new_session=bool(root),
+    ) as proc:
+        stdout = threading.Thread(target=_drain, args=(proc.stdout, out, _MAX_OUTPUT))
+
+        def exchange():
+            err.extend(_exchange(proc, name, data, broker, errors))
+
+        channel = threading.Thread(target=exchange)
+        stdout.start()
+        channel.start()
+        try:
+            if root:
+                _wait_mac(proc, root, timeout=_HTTP_WALL)
+            else:
+                proc.wait(timeout=_HTTP_WALL)
+        except subprocess.TimeoutExpired as exc:
+            raise ReaderError("工具运行超时，已终止。") from exc
+        finally:
+            if proc.poll() is None:
+                if root:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                proc.kill()
+                if container:
+                    container.close()
+                proc.wait()
+            channel.join()
+            stdout.join()
+    if errors:
+        raise errors[0]
+    if proc.returncode == 125 and container:
+        raise ReaderError(_DOCKER_ERROR)
+    return proc.returncode, out, err
+
+
+def _run_mac(root, name, script, broker=None):
     env = {"HOME": str(root), "TMPDIR": str(root), "LANG": "C", "PATH": "/bin:/usr/bin"}
+    if broker:
+        status, out, err = _run_http(
+            _mac_command(root, name, http=True),
+            name,
+            script,
+            broker,
+            root=root,
+            env=env,
+        )
+        return dict(status=status, stdout=_output(out), stderr=_output(err))
     # Unlinked, bounded standard streams prevent pipe deadlocks and stop
     # large outputs from growing the reader's heap. No other FDs survive.
     with (
@@ -337,7 +464,10 @@ os.close(rules)
 os.environ.clear()
 os.environ.update(HOME='/work', TMPDIR='/work', PATH='/bin:/usr/bin', LANG='C.UTF-8')
 if mode == 'bash':
-    os.execv('/bin/bash', ['/bin/bash', '--noprofile', '--norc', '-s'])
+    flags = ['-c', """
+    + repr(_BASH_HTTP)
+    + """] if sys.argv[-1] == '--reader-http' else ['-s']
+    os.execv('/bin/bash', ['/bin/bash', '--noprofile', '--norc', *flags])
 """
     + _PYTHON
 )
@@ -403,7 +533,7 @@ class _Container:
         except (OSError, subprocess.SubprocessError):
             pass
 
-    def execute(self, mode, *args, data=b"", limit=_MAX_OUTPUT):
+    def execute(self, mode, *args, data=b"", limit=_MAX_OUTPUT, broker=None):
         cmd = [
             *self.docker,
             "exec",
@@ -415,7 +545,10 @@ class _Container:
             _CONTAINER_HELPER,
             mode,
             *args,
+            *(["--reader-http"] if broker else []),
         ]
+        if broker:
+            return _run_http(cmd, mode, data, broker, container=self)
         stdout, stderr = bytearray(), bytearray()
         with tempfile.TemporaryFile() as stdin:
             stdin.write(data)
@@ -444,8 +577,10 @@ class _Container:
             raise ReaderError(_DOCKER_ERROR)
         return proc.returncode, stdout, stderr
 
-    def run(self, name, data):
-        status, out, err = self.execute(name, data=data)
+    def run(self, name, data, broker=None):
+        status, out, err = self.execute(
+            name, data=data, **({"broker": broker} if broker else {})
+        )
         return dict(status=status, stdout=_output(out), stderr=_output(err))
 
     def read(self, name, limit):
@@ -512,7 +647,7 @@ class Sandbox:
             self._tmp.cleanup()
             self._tmp = None
 
-    def run(self, name, code):
+    def run(self, name, code, *, broker=None):
         if not self._active or not isinstance(name, str) or not self.enabled.get(name):
             raise ReaderError("没有启用这个工具。")
         data = _encode(code)
@@ -520,10 +655,32 @@ class Sandbox:
             raise ReaderError("工具程序无效或超过 64 KiB。")
         try:
             if self._container:
-                return self._container.run(name, data)
-            return _run_mac(self._root, name, data)
+                return self._container.run(name, data, broker)
+            return _run_mac(self._root, name, data, broker)
         except (OSError, subprocess.SubprocessError) as exc:
             raise ReaderError(_LAUNCH_ERROR) from exc
+
+    def import_text(self, name, text):
+        """Create a fresh scratch file between invocations. Never replace guest files."""
+        if not self._active:
+            raise ReaderError(_ACCESS_ERROR)
+        name = _filename(name)
+        if name.lower() in {"source.txt", "actions.jsonl", "canvas.py"}:
+            raise ReaderError(_ACCESS_ERROR)
+        data = _encode(text)
+        if len(data) > _MAX_FILE:
+            raise ReaderError(_SIZE_ERROR)
+        try:
+            if self._container:
+                payload = json.dumps({name: text}, ensure_ascii=False).encode()
+                if self._container.execute("init", data=payload)[0]:
+                    raise ReaderError(_ACCESS_ERROR)
+            else:
+                with (self._root / name).open("xb") as out:
+                    out.write(data)
+                _check_storage(self._root)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ReaderError("无法创建沙箱副本，请换用未占用的临时文件名。") from exc
 
     def read(self, name, limit):
         if not self._active or type(limit) is not int or limit < 0:

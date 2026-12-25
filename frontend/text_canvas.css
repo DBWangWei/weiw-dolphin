@@ -1,15 +1,15 @@
 .text-canvas-source, .text-canvas-preview {
   display: block; box-sizing: border-box; width: 100%; height: 100%;
   margin: 0; border: 0; border-radius: 0; overflow: auto; overflow-wrap: anywhere;
-  color: var(--ink); background: var(--paper); tab-size: 4;
+  color: var(--tm-text); background: var(--tm-bg); tab-size: 4;
 }
 .text-canvas-source {
   resize: none; white-space: pre-wrap; padding: 24px clamp(18px, 3vw, 42px);
   font: 15px/1.8 ui-monospace, Consolas, "SFMono-Regular", monospace;
-  background: var(--card); caret-color: var(--teal);
+  background: var(--tm-bg-deep); caret-color: var(--tm-primary);
 }
 .text-canvas-source:focus-visible, .text-canvas-preview:focus-visible {
-  outline: 2px solid var(--teal); outline-offset: -2px;
+  outline: 2px solid var(--tm-focus); outline-offset: -2px;
 }
 .text-canvas-source.text-canvas-mirror {
   position: fixed; top: 0; left: 0; height: auto; overflow: visible;
@@ -24,28 +24,29 @@
 }
 .text-canvas-preview h1 { font-size: 1.95em }
 .text-canvas-preview h2 { font-size: 1.45em }
-.text-canvas-preview h3 { color: var(--teal); font-size: 1.15em }
+.text-canvas-preview h3 { color: var(--tm-primary-ink); font-size: 1.15em }
 .text-canvas-preview p { white-space: pre-wrap; margin: 0 0 1.2em }
 .text-canvas-preview > :first-child { margin-top: 0 }
-.text-canvas-preview a { color: var(--teal); text-decoration: underline; text-underline-offset: .2em; cursor: text }
+.text-canvas-preview a { color: var(--tm-link-ink); text-decoration: underline; text-underline-offset: .2em; cursor: text }
 .text-canvas-preview blockquote {
-  margin: 1.35em 0; border-left: 3px solid var(--teal); padding: .5em 1em;
-  color: var(--muted); background: var(--tint);
+  margin: 1.35em 0; border-left: 3px solid var(--tm-primary); padding: .5em 1em;
+  color: var(--tm-text-muted); background: var(--tm-primary-tint);
 }
 .text-canvas-preview blockquote > :last-child { margin-bottom: 0 }
 .text-canvas-preview :is(ul,ol) { padding-inline-start: 1.5em }
-.text-canvas-preview li::marker { color: var(--teal) }
+.text-canvas-preview li::marker { color: var(--tm-primary-ink) }
 .text-canvas-preview :is(code,pre) {
   padding: .15em .3em; font: .9em/1.65 ui-monospace, Consolas, monospace;
-  background: var(--soft); border-radius: 4px;
+  background: var(--tm-bg-deep); border-radius: 4px;
 }
+.text-canvas-preview :not(pre) > code { color: var(--tm-info-ink); background: var(--tm-surface) }
 .text-canvas-preview pre { padding: .85em 1em; white-space: pre-wrap }
 .text-canvas-preview table { border-collapse: collapse; width: 100%; table-layout: fixed }
-.text-canvas-preview :is(td,th) { border: 1px solid var(--rule); padding: .3em .7em }
-.text-canvas-preview th { background: var(--tint) }
-.text-canvas-preview ::selection, .text-canvas-source::selection { background: #51c6b060 }
-.text-canvas-preview ::highlight(text-quote), .text-canvas-preview::highlight(text-quote) { background: #51c6b047 }
-.text-canvas-preview ::highlight(text-pending), .text-canvas-preview::highlight(text-pending) { background: #edaa4f60 }
+.text-canvas-preview :is(td,th) { border: 1px solid var(--tm-border-subtle); padding: .3em .7em }
+.text-canvas-preview th { background: var(--tm-surface); color:var(--tm-text-muted) }
+.text-canvas-preview tr:hover { background:var(--tm-hover) }
+.text-canvas-preview ::highlight(text-quote), .text-canvas-preview::highlight(text-quote) { background: var(--tm-primary-tint) }
+.text-canvas-preview ::highlight(text-pending), .text-canvas-preview::highlight(text-pending) { background: var(--tm-warning-tint) }
 @media (max-width: 650px) {
   .text-canvas-preview { font-size: 16px }
   .text-canvas-preview h1 { font-size: 1.65em }

@@ -3,35 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>WeiW Reader</title>
+  <meta name="theme-color">
+  <link id="appIcon" rel="icon" type="image/png" sizes="256x256" href="data:image/png;base64,{{APP_ICON}}">
+  <title>dolphin</title>
+  <script>{{THEME_JS}}</script>
   <style>
+    {{THEME_CSS}}
     :root {
-      color-scheme: light dark;
       --content-font: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-      --primary: #143039;
-      --card-fg: #25383d;
-      --muted-fg: #5d7076;
-      --border: #dce4e3;
-      --info: #245e89;
-      --teal: #007661;
-      --card: #fff;
-      --secondary: #eff4f3;
-      --paper: #fbfaf7;
       --pad: clamp(22px, 4vw, 72px);
-    }
-
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --primary: #e2edec;
-        --card-fg: #dae2e2;
-        --muted-fg: #a6b8b9;
-        --border: #36464b;
-        --info: #98c7ee;
-        --teal: #65d7bc;
-        --card: #192528;
-        --secondary: #27383b;
-        --paper: #121c1f;
-      }
     }
 
     * { box-sizing: border-box; }
@@ -39,52 +19,44 @@
     .slide { scroll-margin-top: 72px; }
     body {
       font-family: var(--content-font);
-      background: var(--paper);
-      color: var(--card-fg);
+      background: var(--tm-bg);
+      color: var(--tm-text);
       margin: 0;
     }
     button, select, textarea, input {
       font: inherit;
       color: inherit;
-      background: var(--card);
-      border: 1px solid var(--border);
+      background: var(--tm-surface);
+      border: 1px solid var(--tm-border);
       border-radius: 7px;
     }
     button, select, summary { cursor: pointer; }
-    button:disabled { cursor: default; opacity: .4; }
-    :focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; }
-    ::selection { background: #69cbb867; }
+    :focus-visible { outline: 2px solid var(--tm-focus); outline-offset: 3px; }
     .split { flex: 1; }
 
     #toolbar {
       position: sticky;
       top: 0;
       z-index: 5;
-      background: var(--card);
-      border-bottom: 1px solid var(--border);
+      background: var(--tm-surface);
+      border-bottom: 1px solid var(--tm-border);
     }
-    .row, .wordmark, .row button {
+    .row, .row button {
       display: flex;
       align-items: center;
       gap: 7px;
       white-space: nowrap;
     }
     .row { padding: 13px var(--pad); font-size: 14px; }
-    .wordmark {
-      color: var(--primary);
-      font-weight: 700;
-      font-size: 17px;
-      letter-spacing: -.45px;
-      margin-right: 14px;
-    }
-    .wordmark svg { width: 29px; height: 29px; color: var(--teal); }
+    .row .dolphin-brand { margin-right:10px }
     .row button, .row select {
       height: 34px;
       padding: 0 9px;
       min-width: 32px;
       justify-content: center;
     }
-    .row button:not(:disabled):hover, .row select:hover { background: var(--secondary); }
+    .row button:not(:disabled):hover, .row select:hover { background: var(--tm-hover); }
+    .row > button { flex: none; }
     .row button svg {
       width: 17px;
       height: 17px;
@@ -96,12 +68,12 @@
     }
     #prev, #next { padding-inline: 6px; border-color: transparent; }
     #pageMenu { width: clamp(140px, 20vw, 270px); text-overflow: ellipsis; }
-    #pageStatus { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted-fg); }
+    #pageStatus { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--tm-text-muted); }
     .shell { padding-inline: var(--pad); }
     #readerContent { max-width: 780px; margin: 0 auto; }
     #readerContent .slide {
       padding: clamp(30px, 4vw, 64px) 0 clamp(38px, 4.6vw, 72px);
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--tm-border);
     }
     #readerContent .slide:last-child { border: 0; min-height: calc(100dvh - 60px); }
     .folio {
@@ -111,7 +83,7 @@
       font-size: 13px;
       font-weight: 650;
       font-variant-numeric: tabular-nums;
-      color: var(--teal);
+      color: var(--tm-primary-ink);
       margin-bottom: 16px;
       user-select: none;
       -webkit-user-select: none;
@@ -123,7 +95,7 @@
       background: currentColor;
     }
     #readerContent h2 {
-      color: var(--primary);
+      color: var(--tm-text);
       font-weight: 670;
       font-size: clamp(23px, 2.2vw, 34px);
       line-height: 1.43;
@@ -144,19 +116,19 @@
     #readerContent .emptyText { display: none; }
 
     @media (max-width: 1060px) {
-      .wordmark span, #pageStatus { display: none; }
-      .wordmark { margin-right: 2px; }
+      .row #brandName, #pageStatus { display: none; }
+      .row .dolphin-brand { margin-right: 2px; }
     }
     @media (max-width: 680px) {
       .row .navText { display: none; }
       .row { padding: 10px; gap: 4px; }
       .row button { padding-inline: 6px; }
-      .wordmark { display: none; }
+      .row #pageMenu { min-width:0; }
       #pageMenu { width: min(36vw, 170px); }
     }
     @media print {
-      :root { color-scheme: light; --primary: #111; --card-fg: #222; --teal: #16473e; }
-      body { background: white; }
+      :root { color-scheme:light; --tm-text:CanvasText; --tm-primary-ink:CanvasText; --tm-bg:Canvas; }
+      body { background:Canvas; }
       #toolbar { display: none; }
       .shell { padding: 0; }
       #readerContent .slide, #readerContent .slide:last-child {
@@ -167,23 +139,20 @@
       #readerContent p { font-size: 12pt; widows: 2; orphans: 2; }
     }
   </style>
-  <style id="dockStyles" data-workshop>{{DOCK_CSS}}</style>
+  <style id="dockStyles" data-workshop>{{DOCK_CSS}}
+{{ABOUT_CSS}}</style>
 </head>
 <body>
   <nav id="toolbar" aria-label="阅读工具">
     <div class="row">
-      <div class="wordmark" aria-label="WeiW Reader">
-        <svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2">
-          <path d="M3 6l13 4 13-4v18l-13 4-13-4zM16 10v18"/>
-          <path d="M7 2.5l9 3 9-3" stroke-linecap="round"/>
-        </svg>
-        <span>WeiW Reader</span>
-      </div>
+      {{BRAND}}
       <button id="prev" title="上一页" aria-label="上一页"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
       <select id="pageMenu" aria-label="跳转到指定页"></select>
       <button id="next" title="下一页" aria-label="下一页"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
       <span id="pageStatus"></span>
       <span class="split"></span>
+      {{THEME_PICKER}}
+      {{ABOUT_BUTTON}}
       <button id="annotationSave" title="导出离线 HTML，仅包含当前版本正文" aria-label="导出离线 HTML">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span class="navText">导出</span>
       </button>
@@ -195,6 +164,7 @@
       </button>
     </div>
   </nav>
+  {{ABOUT_DIALOG}}
   <main class="shell" aria-label="文档正文">
     <article id="readerContent"></article>
   </main>
@@ -254,7 +224,7 @@
           page.option.text = heading ? page.label + '　' + heading : page.label;
         }
         const title = content.querySelector('h2:not(.emptyText)')?.textContent.trim();
-        document.title = title ? title + ' · WeiW Reader' : 'WeiW Reader';
+        document.title = title ? title + ' · dolphin' : 'dolphin';
       }
 
       function markPage(index) {
@@ -290,11 +260,12 @@
       function exportDocument() {
         const copy = document.documentElement.cloneNode(true);
         copy.removeAttribute('class');
+        copy.removeAttribute('data-theme');
         copy.querySelectorAll('[data-workshop], #toolbar, script, .emptyText').forEach(el => el.remove());
         copy.querySelectorAll('.justChanged').forEach(el => el.classList.remove('justChanged'));
         const blob = new Blob(['<!doctype html>\n', copy.outerHTML], { type: 'text/html;charset=utf-8' });
         const link = document.createElement('a');
-        link.download = 'weiw-reader-v' + window.workshop.state.version + '.html';
+        link.download = 'dolphin-v' + window.workshop.state.version + '.html';
         link.href = URL.createObjectURL(blob);
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 3000);

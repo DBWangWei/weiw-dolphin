@@ -1,5 +1,6 @@
 """Import text data only. Never serve scripts or HTML from the input file."""
 
+import base64
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from errors import ReaderError
+from version import APP_VERSION
 
 ROOT = Path(__file__).resolve().parent
 FRONTEND = ROOT / "frontend"
@@ -152,6 +154,25 @@ def asset(name):
     return (FRONTEND / name).read_text(encoding="utf-8")
 
 
+def themed_page(name):
+    """Inline common controls before inserting any user-provided document data."""
+    icon = base64.b64encode((FRONTEND / "dolphin-icon.png").read_bytes()).decode(
+        "ascii"
+    )
+    return (
+        asset(name)
+        .replace("{{BRAND}}", asset("brand.html"))
+        .replace("{{ABOUT_BUTTON}}", asset("about_button.html"))
+        .replace("{{ABOUT_DIALOG}}", asset("about.html"))
+        .replace("{{ABOUT_CSS}}", asset("about.css"))
+        .replace("{{APP_VERSION}}", APP_VERSION)
+        .replace("{{APP_ICON}}", icon)
+        .replace("{{THEME_CSS}}", asset("theme.css"))
+        .replace("{{THEME_JS}}", asset("theme.js"))
+        .replace("{{THEME_PICKER}}", asset("theme.html"))
+    )
+
+
 def render_document(info, boot):
     fragments = {
         "READER_BLOCKS": packed(info),
@@ -162,5 +183,5 @@ def render_document(info, boot):
         "CHAT_JS": asset("preferences.js") + "\n" + asset("chat.js"),
     }
     return re.sub(
-        r"\{\{([A-Z_]+)\}\}", lambda m: fragments[m[1]], asset("reader.html")
+        r"\{\{([A-Z_]+)\}\}", lambda m: fragments[m[1]], themed_page("reader.html")
     ).encode()

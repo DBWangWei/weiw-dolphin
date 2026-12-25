@@ -1,19 +1,17 @@
 :root {
   --dock: clamp(376px, 30vw, 505px);
-  --tint: color-mix(in srgb, var(--teal) 8%, var(--card));
-  --faint: color-mix(in srgb, var(--secondary) 45%, var(--card));
 }
 #copilot,
 #quickQuote {
   display: none;
 }
 #openDock {
-  color: var(--teal);
+  color: var(--tm-primary-ink);
   font-weight: 620;
 }
 #openDock[aria-pressed='true'] {
-  background: var(--tint);
-  border-color: color-mix(in srgb, var(--teal) 30%, var(--border));
+  background: var(--tm-primary-tint);
+  border-color: color-mix(in srgb, var(--tm-primary) 30%, var(--tm-border));
 }
 [data-bid] {
   white-space: pre-wrap;
@@ -38,12 +36,11 @@
     position: fixed;
     display: block;
     z-index: 112;
-    background: var(--teal);
-    color: var(--card);
+    background: var(--tm-primary);
+    color: var(--tm-on-primary);
     border: 0;
     font: 600 14px var(--content-font);
     padding: 11px 15px;
-    box-shadow: 0 2px 10px #102c4430;
   }
   .justChanged {
     animation: showedit 3s ease-out;
@@ -52,15 +49,14 @@
 @keyframes showedit {
   0%,
   40% {
-    background: color-mix(in srgb, var(--teal) 17%, transparent);
-    box-shadow: -4px 0 0 var(--teal);
+    background: color-mix(in srgb, var(--tm-primary) 17%, transparent);
   }
   100% {
     background: transparent;
   }
 }
 ::highlight(quoted-passage) {
-  background-color: rgba(38, 172, 153, 0.23);
+  background-color: var(--tm-primary-tint);
   text-decoration: underline;
 }
 #copilot {
@@ -71,11 +67,10 @@
   max-width: 100vw;
   height: 100dvh;
   flex-direction: column;
-  background: var(--card);
-  border-left: 1px solid var(--border);
+  background: var(--tm-bg-deep);
+  border-left: 1px solid var(--tm-border-subtle);
   font: 15px/1.68 var(--content-font);
   overflow-wrap: anywhere;
-  box-shadow: -6px 0 16px #0c395003;
 }
 #copilot .cHead,
 #copilot .brand,
@@ -99,32 +94,33 @@
   border-radius: 7px;
 }
 #copilot button:disabled {
-  opacity: 0.35;
+  background: var(--tm-disabled-bg);
+  color: var(--tm-disabled-text);
 }
 #copilot button:not(:disabled):hover {
-  background: var(--secondary);
-  color: var(--primary);
+  background: var(--tm-hover);
+  color: var(--tm-text);
 }
 #copilot .cHead {
   justify-content: space-between;
-  border-top: 5px solid var(--teal);
+  border-top: 5px solid var(--tm-primary);
   padding: 16px 18px 7px;
 }
 #copilot .brand {
   font: 650 21px/1.4 var(--content-font);
-  color: var(--primary);
+  color: var(--tm-text);
   letter-spacing: -0.5px;
 }
 #copilot .brand svg {
   width: 25px;
   height: 25px;
   display: block;
-  color: var(--teal);
+  color: var(--tm-primary-ink);
 }
 #connection {
   font-size: 12px;
   font-weight: 480;
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
   letter-spacing: 0;
   display: flex;
   gap: 6px;
@@ -135,11 +131,11 @@
   content: '';
   height: 7px;
   width: 7px;
-  background: #ad812f;
+  background: var(--tm-warning);
   border-radius: 100%;
 }
 #connection.ready:before {
-  background: #18a07e;
+  background: var(--tm-success);
 }
 #copilot #hideDock,
 #copilot #dropQuote {
@@ -149,13 +145,13 @@
   width: 29px;
   height: 29px;
   font-weight: 400;
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
   font-size: 22px;
   background: none;
 }
 #copilot .bar {
   gap: 5px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--tm-border);
   padding: 0 18px;
 }
 #copilot .bar button {
@@ -166,18 +162,18 @@
   position: relative;
   padding: 0 7px;
   background: none;
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
   font-size: 14px;
 }
 #copilot .bar button[aria-pressed='true'] {
-  color: var(--teal);
+  color: var(--tm-primary-ink);
   font-weight: 650;
 }
 #copilot .bar button[aria-pressed='true']:after {
   content: '';
   position: absolute;
   height: 2px;
-  background: var(--teal);
+  background: var(--tm-primary);
   bottom: -1px;
   inset-inline: 6px;
 }
@@ -193,7 +189,7 @@
 }
 #version {
   margin-left: 7px;
-  background: var(--secondary);
+  background: var(--tm-surface);
   font-size: 12px;
   line-height: 1.6;
   border-radius: 4px;
@@ -220,7 +216,7 @@
 #copilot .quiet,
 #footHint {
   font-size: 12.5px;
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
   line-height: 1.68;
 }
 #welcome {
@@ -228,7 +224,7 @@
 }
 #welcome p {
   font-size: 14px;
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
 }
 #copilot .sample {
   display: flex;
@@ -239,12 +235,12 @@
   justify-content: start;
   margin: 9px 0;
   padding: 11px 12px;
-  color: var(--primary);
-  background: var(--faint);
+  color: var(--tm-text);
+  background: var(--tm-surface);
   font-size: 14px;
 }
 #copilot .sample span {
-  color: var(--teal);
+  color: var(--tm-primary-ink);
   flex-shrink: 0;
   font-size: 12px;
   font-weight: 650;
@@ -256,13 +252,13 @@
 #compose {
   flex: 0 0 auto;
   padding: 13px 18px 15px;
-  background: var(--card);
-  border-top: 1px solid var(--border);
+  background: var(--tm-surface);
+  border-top: 1px solid var(--tm-border);
 }
 #quotation {
   padding: 6px 11px 10px;
-  border-left: 3px solid var(--teal);
-  background: var(--tint);
+  border-left: 3px solid var(--tm-primary);
+  background: var(--tm-primary-tint);
   border-radius: 0 5px 5px 0;
   margin-bottom: 11px;
 }
@@ -272,7 +268,7 @@
 }
 #copilot #locate {
   background: none;
-  color: var(--teal);
+  color: var(--tm-primary-ink);
   padding: 2px 0;
   border: none;
   font-weight: 650;
@@ -287,21 +283,21 @@
   line-height: 1.68;
 }
 #copilot .writing {
-  border: 1px solid color-mix(in srgb, var(--border), var(--muted-fg) 23%);
+  border: 1px solid color-mix(in srgb, var(--tm-border), var(--tm-text-muted) 23%);
   border-radius: 12px;
-  background: var(--card);
+  background: var(--tm-surface);
   padding: 11px 12px 9px;
 }
 #copilot .writing:focus-within {
-  border-color: var(--teal);
-  box-shadow: 0 0 0 2px var(--tint);
+  border-color: var(--tm-primary);
+  outline: 1px solid var(--tm-focus);
 }
 #query {
   width: 100%;
   display: block;
   background: none;
   font: 15px/1.55 var(--content-font);
-  color: var(--card-fg);
+  color: var(--tm-text);
   resize: none;
   outline: none;
   border: 0;
@@ -311,7 +307,7 @@
   min-height: 39px;
 }
 #query::placeholder {
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
 }
 #copilot .modes {
   gap: 3px;
@@ -321,21 +317,22 @@
   padding: 4px 12px;
   border: 0;
   background: none;
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
 }
 #copilot .modes button[aria-pressed='true'] {
-  background: var(--tint);
-  color: var(--teal);
+  background: var(--tm-primary-tint);
+  color: var(--tm-primary-ink);
   font-weight: 650;
 }
 #copilot #submitChat {
   border-radius: 8px;
-  color: var(--card);
-  background: var(--teal);
+  color: var(--tm-on-primary);
+  background: var(--tm-primary);
   padding: 8px;
 }
 #copilot #submitChat:hover:not(:disabled) {
-  background: var(--primary);
+  background: var(--tm-primary);
+  filter:brightness(1.08);
 }
 #footHint {
   margin: 8px 1px 0;
@@ -349,23 +346,23 @@
   font-size: 13px;
   margin: 6px 16px 10px;
   padding: 9px 11px;
-  background: var(--tint);
+  background: var(--tm-primary-tint);
   border-radius: 5px;
   line-height: 1.6;
 }
 #chatError {
-  background: color-mix(in srgb, #c87a33 13%, var(--card));
-  border-left: 2px solid #c87a33;
+  background: var(--tm-warning-tint);
+  border-left: 2px solid var(--tm-warning);
 }
 #working {
-  color: var(--teal);
+  color: var(--tm-primary-ink);
 }
 #copilot .pair {
   margin-bottom: 26px;
 }
 #copilot .bubble {
   white-space: pre-wrap;
-  background: var(--secondary);
+  background: var(--tm-surface);
   padding: 11px 14px;
   margin: 0 0 14px 22px;
   border-radius: 12px 12px 3px 12px;
@@ -373,16 +370,16 @@
 #copilot .bubble blockquote,
 #copilot .record blockquote {
   padding-left: 10px;
-  border-left: 2px solid var(--teal);
+  border-left: 2px solid var(--tm-primary);
   font-size: 13px;
   margin: 3px 0 7px;
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
 }
 #copilot .who {
   font-size: 12px;
   font-weight: 640;
   letter-spacing: 0.025em;
-  color: var(--teal);
+  color: var(--tm-primary-ink);
   margin: 0 0 5px;
 }
 #copilot .reply {
@@ -392,17 +389,17 @@
 #copilot .diff {
   margin: 12px 0 0;
   padding: 8px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--tm-border);
   border-radius: 7px;
 }
 #copilot summary {
   font-size: 13px;
-  color: var(--info);
+  color: var(--tm-info-ink);
   font-weight: 600;
 }
 #copilot .diffTitle {
   font-size: 12px;
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
   margin-top: 10px;
 }
 #copilot .line {
@@ -413,11 +410,13 @@
 #copilot ins,
 #copilot del {
   text-decoration: none;
-  background: color-mix(in srgb, #26a98a 19%, transparent);
+  background: var(--tm-success-tint);
+  color:var(--tm-success-ink);
   border-radius: 2px;
 }
 #copilot del {
-  background: color-mix(in srgb, #df8663 20%, transparent);
+  background: var(--tm-danger-tint);
+  color:var(--tm-danger-ink);
   text-decoration: line-through;
 }
 #copilot .exporters {
@@ -429,7 +428,7 @@
   padding: 7px 4px;
 }
 #copilot .record {
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--tm-border);
   padding: 18px 0 21px;
 }
 #copilot .record p {
@@ -440,23 +439,23 @@
 #copilot .vTitle {
   font-size: 14px;
   font-weight: 650;
-  color: var(--primary);
+  color: var(--tm-text);
 }
 #copilot .restore {
-  color: var(--teal);
+  color: var(--tm-primary-ink);
   font-size: 12px;
   padding: 4px 8px;
 }
 #copilot .loc {
   padding: 0;
   border: 0;
-  color: var(--info);
+  color: var(--tm-info-ink);
   font-size: 12px;
   background: none;
 }
 #offlineInfo {
   border-radius: 8px;
-  background: var(--tint);
+  background: var(--tm-primary-tint);
   padding: 14px;
   margin: 4px 0 10px;
   font-size: 14px;
@@ -477,7 +476,7 @@
     --pad: 18px;
   }
   html.dockOn #copilot {
-    box-shadow: 0 0 0 100vw #0b263e59;
+    outline:100vw solid var(--tm-backdrop);
     width: min(440px, 100vw);
   }
   html.dockOn body {
@@ -524,6 +523,9 @@
   }
 }
 @media screen and (max-height: 660px) {
+  #copilot #welcome { padding-block: 0; }
+  #copilot #welcome .sample { padding-block: 7px; margin-block: 6px; }
+  #copilot #welcome .quiet { margin-block: 10px 0; }
   #copilot .privacy {
     display: none;
   }
@@ -569,26 +571,27 @@
   cursor: text;
 }
 ::highlight(pending-revisions) {
-  background-color: rgba(235, 167, 48, 0.24);
-  text-decoration: underline #c68716;
+  background-color: var(--tm-warning-tint);
+  text-decoration: underline var(--tm-warning);
 }
 #copilot #useAnswer {
   margin-top: 8px;
-  color: var(--card);
-  background: var(--teal);
+  color: var(--tm-on-primary);
+  background: var(--tm-primary);
   border-color: transparent;
   font-weight: 600;
   padding: 5px 12px;
 }
 #copilot #useAnswer:not(:disabled):hover {
-  background: var(--primary);
+  background: var(--tm-primary);
+  filter:brightness(1.08);
 }
 #originalQuote {
   font-size: 12px;
   margin-top: 5px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--tm-border);
   padding-top: 5px;
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
   max-height: 48px;
   overflow: auto;
   white-space: pre-wrap;
@@ -601,7 +604,7 @@
 }
 #copilot .failure,
 #copilot .caution {
-  color: color-mix(in srgb, #c77619 75%, var(--card-fg));
+  color: var(--tm-warning-ink);
 }
 #copilot .failure {
   font-size: 14px;
@@ -611,11 +614,11 @@
   font-weight: 500;
 }
 #copilot .modes #revMode:not(:disabled) {
-  border: 1px solid color-mix(in srgb, var(--teal) 38%, var(--card));
-  color: var(--teal);
+  border: 1px solid color-mix(in srgb, var(--tm-primary) 38%, var(--tm-surface));
+  color: var(--tm-primary-ink);
 }
 #copilot .modes #revMode:not(:disabled):hover {
-  background: var(--tint);
+  background: var(--tm-primary-tint);
 }
 #copilot #compose {
   max-height: 68dvh;
@@ -649,27 +652,28 @@
   margin-top: 12px;
 }
 #copilot .wholeAnswer {
-  background: var(--tint);
-  color: var(--teal);
-  border: 1px solid color-mix(in srgb, var(--teal) 23%, var(--card));
+  background: var(--tm-primary-tint);
+  color: var(--tm-primary-ink);
+  border: 1px solid color-mix(in srgb, var(--tm-primary) 23%, var(--tm-surface));
   font-weight: 600;
 }
 #copilot .wholeAnswer:not(:disabled):hover,
 #copilot #applyAnswer:not(:disabled):hover {
-  color: var(--card);
-  background: var(--primary);
+  color: var(--tm-on-primary);
+  background: var(--tm-primary);
+  filter:brightness(1.08);
 }
 #copilot .wholeAnswer:disabled {
-  background: var(--faint);
-  border-color: var(--border);
-  color: var(--muted-fg);
+  background: var(--tm-surface);
+  border-color: var(--tm-border);
+  color: var(--tm-text-muted);
   opacity: 0.76;
 }
 #copilot .citeAnswer,
 #copilot #resetAnswer {
   border: 0;
   background: none;
-  color: var(--teal);
+  color: var(--tm-primary-ink);
   padding: 5px 7px;
 }
 #copilot .answerReason {
@@ -679,12 +683,11 @@ body:has(#answerDialog[open]) {
   overflow: hidden;
 }
 #answerDialog {
-  color: var(--card-fg);
-  background: var(--card);
+  color: var(--tm-text);
+  background: var(--tm-elevated);
   font: 15px/1.65 var(--content-font);
-  border: 1px solid var(--border);
+  border: 1px solid var(--tm-border);
   border-radius: 16px;
-  box-shadow: 0 18px 85px #061c3333;
   padding: clamp(16px, 3vw, 26px);
   width: min(640px, calc(100vw - 24px));
   max-width: none;
@@ -694,7 +697,7 @@ body:has(#answerDialog[open]) {
   margin: auto;
 }
 #answerDialog::backdrop {
-  background: #0b223957;
+  background: var(--tm-backdrop);
 }
 #answerDialog .answerHeader,
 #answerDialog .answerFooter {
@@ -712,20 +715,20 @@ body:has(#answerDialog[open]) {
 }
 #answerDialog #answerTitle {
   margin: 0;
-  color: var(--primary);
+  color: var(--tm-text);
   font-size: 19px;
 }
 #answerPage,
 #answerDialog .answerLabel {
-  color: var(--teal);
+  color: var(--tm-primary-ink);
   font-weight: 600;
   font-size: 13px;
 }
 #answerDialog #answerOriginal {
   padding: 9px 14px;
   margin-top: 6px;
-  border-left: 3px solid var(--teal);
-  background: var(--faint);
+  border-left: 3px solid var(--tm-primary);
+  background: var(--tm-surface);
   max-height: 17dvh;
   overflow: auto;
   white-space: pre-wrap;
@@ -735,20 +738,19 @@ body:has(#answerDialog[open]) {
   box-sizing: border-box;
   display: block;
   width: 100%;
-  background: var(--card);
-  color: var(--card-fg);
+  background: var(--tm-surface);
+  color: var(--tm-text);
   font: 16px/1.7 var(--content-font);
   min-height: 100px;
   height: clamp(120px, 32dvh, 320px);
   resize: vertical;
   padding: 12px 14px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--tm-border);
   border-radius: 8px;
 }
 #answerDraft:focus {
-  outline: 0;
-  border-color: var(--teal);
-  box-shadow: 0 0 0 2px var(--tint);
+  outline: 2px solid var(--tm-focus);
+  border-color: var(--tm-primary);
 }
 #answerHint {
   margin-top: 8px;
@@ -765,8 +767,8 @@ body:has(#answerDialog[open]) {
   font-size: 14px;
 }
 #answerDialog #applyAnswer {
-  background: var(--teal);
-  color: var(--card);
+  background: var(--tm-primary);
+  color: var(--tm-on-primary);
   border: 1px solid transparent;
   font-weight: 600;
 }
@@ -788,7 +790,7 @@ body:has(#answerDialog[open]) {
   position: relative;
   flex-shrink: 0;
   margin-left: auto;
-  color: var(--teal);
+  color: var(--tm-primary-ink);
   font-weight: 600;
   padding: 4px 10px;
   gap: 5px;
@@ -801,8 +803,8 @@ body:has(#answerDialog[open]) {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--teal);
-  box-shadow: 0 0 0 2px var(--card);
+  background: var(--tm-primary);
+  outline: 2px solid var(--tm-surface);
 }
 #prefAnnouncement {
   position: absolute;
@@ -816,13 +818,12 @@ body:has(#prefsDialog[open]) {
 }
 #prefsDialog {
   --prefs-space: clamp(15px, 3vw, 24px);
-  --prefs-red: color-mix(in srgb, #cc553c 76%, var(--card-fg));
-  color: var(--card-fg);
-  background: var(--card);
+  --prefs-red: var(--tm-danger-ink);
+  color: var(--tm-text);
+  background: var(--tm-elevated);
   font: 14px/1.6 var(--content-font);
-  border: 1px solid var(--border);
+  border: 1px solid var(--tm-border);
   border-radius: 16px;
-  box-shadow: 0 18px 85px #061c3333;
   padding: 0;
   width: min(640px, calc(100vw - 24px));
   max-width: none;
@@ -835,7 +836,7 @@ body:has(#prefsDialog[open]) {
   flex-direction: column;
 }
 #prefsDialog::backdrop {
-  background: #0b223957;
+  background: var(--tm-backdrop);
 }
 #prefBody {
   overflow: auto;
@@ -859,7 +860,7 @@ body:has(#prefsDialog[open]) {
 }
 #prefsDialog .prefHead {
   padding: 15px var(--prefs-space);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--tm-border);
 }
 #prefsDialog #prefTitle {
   font-size: 19px;
@@ -870,19 +871,19 @@ body:has(#prefsDialog[open]) {
   font-size: 24px;
   font-weight: 400;
   line-height: 1;
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
   border: 0;
   padding: 3px 6px;
 }
 #prefStatus {
-  color: var(--teal);
+  color: var(--tm-primary-ink);
   padding: 8px var(--prefs-space);
   font-size: 13px;
-  background: var(--tint);
+  background: var(--tm-primary-tint);
 }
 #prefsDialog .prefLearn {
   padding: 13px 16px;
-  background: var(--tint);
+  background: var(--tm-primary-tint);
   border-radius: 10px;
 }
 #prefsDialog .prefLearn label {
@@ -891,7 +892,7 @@ body:has(#prefsDialog[open]) {
 #prefState {
   margin-left: auto;
   font-size: 12px;
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
 }
 #prefToggle {
   appearance: none;
@@ -904,7 +905,7 @@ body:has(#prefsDialog[open]) {
   height: 21px;
   border: 0;
   border-radius: 12px;
-  background: var(--muted-fg);
+  background: var(--tm-text-muted);
 }
 #prefToggle::before {
   content: '';
@@ -912,10 +913,10 @@ body:has(#prefsDialog[open]) {
   width: 17px;
   height: 17px;
   border-radius: 50%;
-  background: var(--card);
+  background: var(--tm-surface);
 }
 #prefToggle:checked {
-  background: var(--teal);
+  background: var(--tm-primary);
 }
 #prefToggle:checked::before {
   transform: translateX(16px);
@@ -923,7 +924,7 @@ body:has(#prefsDialog[open]) {
 #prefLearnHelp {
   font-size: 13px;
   margin-top: 5px;
-  color: color-mix(in srgb, var(--card-fg) 76%, var(--muted-fg));
+  color: color-mix(in srgb, var(--tm-text) 76%, var(--tm-text-muted));
 }
 #prefsDialog .prefSubhead {
   margin: 20px 0 5px;
@@ -931,23 +932,24 @@ body:has(#prefsDialog[open]) {
 #prefsDialog h4 {
   font-size: 16px;
   font-weight: 650;
-  color: var(--primary);
+  color: var(--tm-text);
   margin: 0;
 }
 #prefsDialog h4 span {
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
   font-size: 13px;
   font-weight: 500;
 }
 #prefsDialog .prefPrimary {
-  background: var(--teal);
+  background: var(--tm-primary);
   border: 1px solid transparent;
-  color: var(--card);
+  color: var(--tm-on-primary);
   font-weight: 600;
 }
 #prefsDialog .prefPrimary:not(:disabled):hover {
-  background: var(--primary);
-  color: var(--card);
+  background: var(--tm-primary);
+  filter:brightness(1.08);
+  color: var(--tm-on-primary);
 }
 #prefSavedList,
 #prefPendingList {
@@ -960,7 +962,7 @@ body:has(#prefsDialog[open]) {
   align-items: flex-start;
   justify-content: space-between;
   padding: 13px 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--tm-border);
 }
 #prefsDialog .prefItem:last-child,
 #prefsDialog .prefCandidate:last-child {
@@ -971,7 +973,7 @@ body:has(#prefsDialog[open]) {
   flex: 1;
 }
 #prefsDialog .prefMeta {
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
   flex-wrap: wrap;
   font-size: 12px;
   line-height: 1.5;
@@ -979,10 +981,10 @@ body:has(#prefsDialog[open]) {
   margin-bottom: 5px;
 }
 #prefsDialog .prefMeta span:first-child {
-  background: var(--tint);
+  background: var(--tm-primary-tint);
   padding: 1px 6px;
   border-radius: 4px;
-  color: var(--teal);
+  color: var(--tm-primary-ink);
   font-weight: 600;
 }
 #prefsDialog .prefLine {
@@ -991,7 +993,7 @@ body:has(#prefsDialog[open]) {
   overflow-wrap: anywhere;
 }
 #prefsDialog .prefSep {
-  color: var(--teal);
+  color: var(--tm-primary-ink);
 }
 #prefsDialog .prefEvidence {
   background: none;
@@ -1006,8 +1008,8 @@ body:has(#prefsDialog[open]) {
   width: fit-content;
 }
 #prefsDialog .prefEvidence blockquote {
-  color: var(--muted-fg);
-  border-left: 2px solid var(--border);
+  color: var(--tm-text-muted);
+  border-left: 2px solid var(--tm-border);
   padding-left: 9px;
   margin-top: 5px;
   font-size: 13px;
@@ -1020,11 +1022,11 @@ body:has(#prefsDialog[open]) {
   padding: 5px 8px;
   border: none;
   background: none;
-  color: var(--teal);
+  color: var(--tm-primary-ink);
 }
 #prefsDialog .prefActions .prefRemove,
 #prefsDialog .prefActions .prefDismiss {
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
 }
 #prefsDialog .prefActions .prefConfirm,
 #prefsDialog .prefActions .prefRemove:hover {
@@ -1032,14 +1034,14 @@ body:has(#prefsDialog[open]) {
 }
 #prefsDialog .prefActions button:not(:disabled):hover,
 #prefsDialog #prefClose:hover {
-  background: var(--secondary);
+  background: var(--tm-surface);
 }
 #prefsDialog .prefEmpty {
   padding: 20px 10px;
   text-align: center;
-  color: var(--muted-fg);
+  color: var(--tm-text-muted);
   font-size: 13px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--tm-border);
 }
 #prefForm .prefOptions {
   display: grid;
@@ -1048,7 +1050,7 @@ body:has(#prefsDialog[open]) {
 }
 #prefForm label {
   font-size: 13px;
-  color: var(--teal);
+  color: var(--tm-primary-ink);
   font-weight: 600;
   display: block;
 }
@@ -1066,9 +1068,8 @@ body:has(#prefsDialog[open]) {
   border-radius: 7px;
 }
 #prefForm :is(input, select):focus {
-  border-color: var(--teal);
-  box-shadow: 0 0 0 2px var(--tint);
-  outline: 0;
+  border-color: var(--tm-primary);
+  outline: 2px solid var(--tm-focus);
 }
 #prefLimit {
   margin-top: 6px;
@@ -1092,7 +1093,7 @@ body:has(#prefsDialog[open]) {
   }
   #prefsDialog .prefActions button {
     padding: 7px 12px;
-    background: var(--faint);
+    background: var(--tm-surface);
   }
   #prefsDialog .prefLearn {
     padding: 12px;
@@ -1117,7 +1118,7 @@ body:has(#prefsDialog[open]) {
 }
 #copilot #promptLink {
   margin-left: auto;
-  color: var(--teal);
+  color: var(--tm-primary-ink);
   font-size: 13px;
   font-weight: 600;
   text-decoration: none;

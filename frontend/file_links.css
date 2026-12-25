@@ -1,0 +1,25 @@
+/* Receipt paths may be longer than the entire chat column. */
+.file-line { display:flex; align-items:center; gap:6px; flex-wrap:wrap }
+.file-status { margin-left:auto; font-weight:400; color:var(--tm-text-muted) }
+.file-more { padding:0 7px; font-size:10px; min-height:24px; letter-spacing:1px }
+.file-link {
+  display:block; min-width:0; margin-top:3px; white-space:pre-wrap;
+  overflow-wrap:anywhere; text-decoration:underline; text-underline-offset:3px;
+  font-size:13px; font-weight:450; line-height:1.65; unicode-bidi:isolate;
+}
+.file-copy { width:100%; font:inherit; color:var(--tm-text); background:var(--tm-elevated) }
+.file-menu {
+  position:fixed; z-index:150; left:0; top:0; display:grid; padding:5px;
+  width:min(225px,calc(100vw - 12px)); overflow:auto; max-height:calc(100dvh - 12px);
+  background:var(--tm-elevated); color:var(--tm-text);
+  border:1px solid var(--tm-border); border-radius:10px; box-shadow:0 6px 22px #0002;
+}
+.file-menu button {
+  border:0; background:none; justify-content:flex-start; min-height:33px;
+  border-radius:6px; white-space:normal; text-align:left;
+}
+.file-menu button:focus-visible { outline-offset:-2px; background:var(--tm-hover) }
+.file-menu button:nth-child(4) { position:relative; margin-top:9px }
+.file-menu button:nth-child(4)::before {
+  content:""; position:absolute; left:5px; right:5px; top:-5px; border-top:1px solid var(--tm-border)
+}

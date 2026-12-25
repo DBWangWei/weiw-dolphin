@@ -15,6 +15,128 @@ class AgentPanelTests(WorkspaceBrowserCase):
         with patch("sandbox_runner.backend", return_value="测试沙箱"):
             super().setUp()
 
+    def test_reader_theme_follows_browser_not_files_or_sessions(self):
+        p = self.page
+        p.emulate_media(color_scheme="dark")
+        picker = p.get_by_role("button", name="阅读主题")
+        expect(picker).to_have_attribute("value", "sepia")
+        expect(p.locator("html")).to_have_attribute("data-theme", "sepia")
+        paper = p.locator(".text-canvas-preview")
+        expect(paper).to_have_css("background-color", "rgb(247, 239, 220)")
+        self.select("ABC")
+        p.fill("#query", "保留问题和引文")
+        p.click("#agentLog")
+        with p.expect_popup() as popup:
+            p.click("#agentLogDetach")
+        log = popup.value
+        self.addCleanup(log.close)
+        expect(log.locator("html")).to_have_attribute("data-theme", "sepia")
+        picker.click()
+        p.click('[data-theme-id="dark"]')
+        expect(log.locator("html")).to_have_attribute("data-theme", "dark")
+        expect(paper).to_have_css("background-color", "rgb(19, 30, 34)")
+        expect(p.locator("#query")).to_have_value("保留问题和引文")
+        expect(p.locator("#quoteText")).to_have_text("ABC")
+        log.close()
+        self.another()
+        p.locator(".file-tab").last.click()
+        expect(picker).to_have_attribute("value", "dark")
+        with p.context.expect_page() as page:
+            p.click('a[href="/prompts"]')
+        editor = page.value
+        self.addCleanup(editor.close)
+        expect(editor.locator("#theme")).to_have_attribute("value", "dark")
+        editor.click("#theme")
+        editor.click('[data-theme-id="system"]')
+        expect(picker).to_have_attribute("value", "system")
+        expect(p.locator("html")).to_have_attribute("data-theme", "dark")
+        p.emulate_media(color_scheme="light")
+        expect(p.locator("html")).to_have_attribute("data-theme", "light")
+        picker.click()
+        p.click('[data-theme-id="light"]')
+        p.emulate_media(color_scheme="dark")
+        p.reload()
+        expect(picker).to_have_attribute("value", "light")
+        expect(p.locator("html")).to_have_attribute("data-theme", "light")
+        self.model.assert_not_called()
+        self.assertEqual(self.a.read_text(encoding="utf-8"), self.source)
+
+    def test_theme_picker_changes_every_surface_and_supports_keyboard(self):
+        p = self.page
+        p.click("#agentLog")
+        paper = "rgb(238, 227, 203)"
+        for selector, bg in {
+            "aside": paper,
+            "#chatScroll": paper,
+            "#composer": paper,
+            "#query": "rgb(244, 234, 212)",
+            "#agentLogDialog": "rgb(247, 239, 220)",
+        }.items():
+            expect(p.locator(selector)).to_have_css("background-color", bg)
+        palettes = {
+            "catppuccin-mocha": "#1e1e2e",
+            "dracula": "#282a36",
+            "nord": "#2e3440",
+            "gruvbox-dark": "#282828",
+            "one-dark": "#282c34",
+            "rose-pine": "#191724",
+            "tokyo-midnight": "#1a1b26",
+        }
+        p.click("#theme")
+        group = p.get_by_role("radiogroup", name="阅读主题")
+        expect(group.get_by_role("radio")).to_have_count(11)
+        for _ in range(3):  # Move past the original light, dark and system choices.
+            p.keyboard.press("ArrowDown")
+        for key, bg in palettes.items():
+            p.keyboard.press("End" if key == "tokyo-midnight" else "ArrowDown")
+            item = group.locator('[aria-checked="true"]')
+            expect(item).to_have_attribute("data-theme-id", key)
+            expect(item).to_be_focused()
+            expect(item).to_have_attribute("tabindex", "0")
+            expect(p.locator('meta[name="theme-color"]')).to_have_attribute(
+                "content", bg
+            )
+            expect(p.locator("html")).to_have_attribute("data-theme", key)
+            self.assertTrue(
+                p.evaluate("""() => {
+              const role = name => getComputedStyle(document.documentElement)
+                .getPropertyValue('--tm-' + name).trim();
+              const match = (sel,token) => {
+                const probe = document.createElement('i');
+                probe.style.color=role(token);
+                document.body.append(probe);
+                const equals = getComputedStyle(document.querySelector(sel)).backgroundColor ===
+                  getComputedStyle(probe).color;
+                probe.remove();
+                return equals;
+              };
+              return match('#chatScroll', 'bg-deep') && match('#query', 'surface') &&
+                match('.text-canvas-preview', 'bg') && match('#agentLogDialog', 'bg');
+            }""")
+            )
+        p.keyboard.press("Escape")
+        expect(p.locator("#theme")).to_be_focused()
+        p.reload()
+        expect(p.locator("html")).to_have_attribute("data-theme", "tokyo-midnight")
+        p.set_viewport_size({"width": 320, "height": 580})
+        p.click("#theme")
+        p.keyboard.press("Home")
+        expect(group.locator('[data-theme-id="sepia"]')).to_be_focused()
+        p.keyboard.press("Enter")
+        expect(group).not_to_be_visible()
+
+    def test_theme_storage_denied_still_allows_switching(self):
+        p = self.page
+        p.add_init_script("""Object.defineProperty(window, 'localStorage', {
+          get() {throw new DOMException('Disabled', 'SecurityError')}
+        })""")
+        p.reload()
+        expect(p.locator("#theme")).to_have_attribute("value", "sepia")
+        p.click("#theme")
+        p.click('[data-theme-id="dark"]')
+        expect(p.locator("html")).to_have_attribute("data-theme", "dark")
+        expect(p.locator("#canvas")).to_contain_text("ABC")
+
     def test_settings_saved_per_file_and_session_reset(self):
         p = self.page
         self.another()
@@ -105,6 +227,7 @@ class AgentPanelTests(WorkspaceBrowserCase):
         for width, height in [(375, 740), (320, 600)]:
             p.set_viewport_size(dict(width=width, height=height))
             for selector in (
+                "#theme",
                 "#chatScroll",
                 "#submitChat",
                 "#agentSettings",
@@ -142,8 +265,9 @@ class AgentPanelTests(WorkspaceBrowserCase):
         expect(p.locator(".no-action")).to_contain_text("未写入")
         self.select("ABC")
         p.fill("#query", "ok")
-        expect(p.locator("#submitChat")).to_contain_text("继续动作")
-        p.click("#submitChat")
+        expect(p.locator("#submitChat")).to_contain_text("Ask")
+        expect(p.locator("#agentAction")).to_contain_text("Act 继续")
+        p.click("#agentAction")
         expect(p.locator(".adoptAction")).to_be_visible()
         self.assertIn("建议用红色", self.model.call_args[0][0])
         expect(p.locator("#annotationList b")).to_have_text("0")

@@ -1,10 +1,12 @@
+const canvasColors = { red:['红','#ff3737'], yellow:['黄','#ffda4e'], green:['绿','#52d99a'], blue:['蓝','#75baff'],
+    pink:['粉','#ff8da1'], purple:['紫','#c7a2ff'], orange:['橙','#ffac60'] };
+
 // UI commands and Codex suggestions share the same checked action methods.
 function createCanvasTools(host) {
   const { $, doc, tab, actions, controls, notice, byId, node, button } = host;
-  const colors = { red:['红','#ff3737'], yellow:['黄','#ffda4e'], green:['绿','#52d99a'], blue:['蓝','#75baff'],
-    pink:['粉','#ff8da1'], purple:['紫','#c7a2ff'], orange:['橙','#ffac60'] };
+  const colors = canvasColors;
   const styles = {highlight:'高亮', underline:'下划线', strike:'删除线', note:'文字批注'};
-  const names = { ...styles, find:'查找', makeVisible:'定位', hide:'隐藏', show:'显示',
+  const names = { ...styles, play:'播放', pause:'暂停', seek:'跳转', find:'查找', makeVisible:'定位', hide:'隐藏', show:'显示',
     revealNext:'揭示下一处', replace:'替换', insertBefore:'前插',
     insertAfter:'后插', delete:'删除', marks:'批注', changes:'正文修改' };
   let color, painted, search, editing, annotation;
@@ -63,7 +65,7 @@ function createCanvasTools(host) {
 
   function sync() {
     const d = doc(), t = tab(), api = actions();
-    const unavailable = !d || t.view === 'original' || !host.canvas().capabilities.targets.length;
+    const unavailable = !d || t.view === 'original' || !host.canvas().capabilities.targets.includes('range');
     $('canvasTools').hidden = unavailable;
     if (search && (unavailable || search.tab !== t || search.version !== d.version || t.draft)) {
       search = null;
@@ -168,7 +170,12 @@ function createCanvasTools(host) {
         openNote(api,revision,item);
       });
       edit.disabled = !!warning;
-      head.append(node('span','dot'),styles[item.kind],go,edit);
+      head.append(node('span','dot'),styles[item.kind]);
+      if (item.note) head.append(button('阅读','',() => {
+        $('marksDialog').close();
+        canvasNoteReader.show($('annotationList'),item.note,{fromList:true});
+      }));
+      head.append(go,edit);
       row.append(head,node('blockquote','',item.quote),node('div','',item.note));
       list.append(row);
     }
@@ -277,8 +284,21 @@ function createCanvasTools(host) {
   // A proposal is inert until explicitly adopted. Resolve its original target
   // against current history, never against whatever happens to be selected now.
   async function adopt(j) {
-    if (!j || !doc(j.documentId) || tab(j.documentId).draft) throw new Error('请先核对目标文件和草稿。');
+    if (!j?.suggestion || !doc(j.documentId) || tab(j.documentId).draft) throw new Error('请先核对目标文件和草稿。');
     const {op,query} = j.suggestion;
+    if (doc(j.documentId).mediaUrl) {
+      if (op === 'note') {
+        const d = doc(j.documentId);
+        return host.post({action:'adopt', suggestionId:j.id, documentId:j.documentId,
+          opened:d.opened, base:d.version, revision:d.annotations.revision});
+      }
+      if (doc().documentId !== j.documentId) host.activate(j.documentId);
+      const api = actions();
+      if (op === 'play') return api.play();
+      if (op === 'pause') return api.pause();
+      if (op === 'seek' && api.makeVisible({ref:api.ref,anchor:{timeMs:j.suggestion.timeMs}})) return;
+      throw new Error('此媒体不支持该动作。');
+    }
     const batch = op === 'marks' || op === 'changes';
     if (batch && doc(j.documentId).version !== j.suggestion.version)
       throw new Error('全文已变化，请重新请求动作。');
@@ -303,7 +323,7 @@ function createCanvasTools(host) {
       article.append(node('small','',j.adopted ? '旧版动作 · 已采用' : '旧版动作已停用，请重新提交。'));
       return;
     }
-    const label = [names[op], c && colors[c][0] + '色', query && '「' + query + '」',
+    const label = [j.mediaId && op === 'note' ? '时间批注' : names[op], op === 'seek' && mediaTime(j.suggestion.timeMs), c && colors[c][0] + '色', query && '「' + query + '」',
       j.suggestion.count && j.suggestion.count + ' 处'].filter(Boolean);
     if (op === 'marks') {
       const tags = new Set(j.suggestion.marks.map(m => colors[m.color][0] + '色' + styles[m.kind]));
@@ -349,7 +369,7 @@ function createCanvasTools(host) {
     container.append(use);
   }
   function updateSuggestion(use,j) {
-    if (!j) return;
+    if (!j?.suggestion) { use.disabled = true; return; }
     const expired = j.suggestion.version != null && j.suggestion.version !== doc(j.documentId).version;
     use.disabled = !!(j.adopted || j.reviewing || expired || use.dataset.busy);
     const status = use.closest('article')?.querySelector('.result');

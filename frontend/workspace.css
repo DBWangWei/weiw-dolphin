@@ -1,135 +1,131 @@
 /* Workspace shell. The mounted view owns its own scroll container. */
 :root {
-  color-scheme: light;
-  --teal: #007661; --ink: #153246; --card: #fff; --paper: #fbfbf8;
-  --rule: #dfe6e5; --muted: #5a707c; --tint: #ebf6f2; --soft: #f2f5f5;
-  --amber: #9b510d; --warn: #fff4df; --red: #a53136;
   font: 14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-  color: var(--ink); background: var(--card);
 }
 * { box-sizing: border-box }
 [hidden] { display:none!important }
 body { margin:0; height:100vh; height:100dvh; display:flex; flex-direction:column; overflow:hidden }
-button, textarea, select { font: inherit; color:inherit; background:var(--card) }
+button, textarea, select { font:inherit; color:inherit; background:var(--tm-surface) }
 button, select, summary, a, .context label, #referenceList label { cursor:pointer }
-button, select { display:inline-flex; align-items:center; justify-content:center; gap:6px; border:1px solid var(--rule); border-radius:7px; min-height:32px; padding:4px 10px; white-space:nowrap; font-size:13px }
-button:hover:not(:disabled), select:hover, summary:hover { color:var(--teal); background:var(--tint) }
-button:disabled,select:disabled { cursor:default; opacity:.46 }
-button.primary { background:var(--teal); color:white; border-color:transparent; font-weight:600 }
-button.primary:hover:not(:disabled) { background:#005d4c; color:white }
-button:focus-visible,summary:focus-visible,select:focus-visible,a:focus-visible { outline:2px solid var(--teal); outline-offset:2px }
-input[type=checkbox] { accent-color:var(--teal); margin:0 }
-a { color:var(--teal); text-decoration:none; white-space:nowrap }
+button, select { display:inline-flex; align-items:center; justify-content:center; gap:6px; border:1px solid var(--tm-border); border-radius:7px; min-height:32px; padding:4px 10px; white-space:nowrap; font-size:13px }
+button:hover:not(:disabled), select:hover:not(:disabled), summary:hover { color:var(--tm-text); background:var(--tm-hover) }
+button.primary:not(:disabled) { background:var(--tm-primary); color:var(--tm-on-primary); border-color:transparent; font-weight:600 }
+button.primary:hover:not(:disabled) { background:var(--tm-primary); color:var(--tm-on-primary); filter:brightness(1.08) }
+button:focus-visible,summary:focus-visible,select:focus-visible,a:focus-visible { outline:2px solid var(--tm-focus); outline-offset:2px }
+input[type=checkbox] { accent-color:var(--tm-primary); margin:0 }
+a { color:var(--tm-link-ink); text-decoration:none; white-space:nowrap }
 a:hover { text-decoration:underline }
 .mast svg, .bar svg, .actions svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linejoin:round; stroke-linecap:round }
-.muted, #fileStatus, dialog p, .meta, small { color:var(--muted); font-size:12px }
-.mast, .brand, #tabs, .bar, .context, .actions, .meta, #fileStatus, .segments { display:flex; align-items:center; gap:10px }
-.mast { flex:none; height:55px; padding:0 20px; gap:18px; border-bottom:1px solid var(--rule); background:var(--soft) }
-.brand { white-space:nowrap; font-weight:750; font-size:16px; letter-spacing:-.4px; gap:8px }
-.brand svg,.chat-title>svg { width:24px; height:24px; color:var(--teal) }
+.muted, #fileStatus, dialog p, .meta, small { color:var(--tm-text-muted); font-size:12px }
+.mast, #tabs, .bar, .context, .actions, .meta, #fileStatus, .segments { display:flex; align-items:center; gap:10px }
+.mast { flex:none; height:55px; padding:0 20px; gap:18px; border-bottom:1px solid var(--tm-border-subtle); background:var(--tm-bg-deep) }
+.chat-title>svg { width:24px; height:24px; color:var(--tm-primary-ink) }
 #tabs { flex:1; align-self:stretch; overflow:auto hidden; gap:2px; scrollbar-width:thin }
 .tab-group { display:flex; align-items:center; flex:none; max-width:260px; height:100%; border-top:3px solid transparent; padding:0 7px 3px 0 }
-.tab-group.current { background:var(--card); border-color:var(--teal) }
-.file-tab { min-width:0; border:0; border-radius:0; padding:0 8px 0 14px; background:transparent; color:var(--muted); height:100% }
+.tab-group.current { background:var(--tm-surface); border-color:var(--tm-primary) }
+.file-tab { min-width:0; border:0; border-radius:0; padding:0 8px 0 14px; background:transparent; color:var(--tm-text-muted); height:100% }
 .file-tab:focus-visible { outline-offset:-3px }
-.close-tab { flex:none; width:26px; min-height:26px; padding:0; border:0; background:transparent; color:var(--muted); font-size:18px; line-height:1 }
-.close-tab:hover:not(:disabled) { color:var(--red); background:#ffeded }
+.close-tab { flex:none; width:26px; min-height:26px; padding:0; border:0; background:transparent; color:var(--tm-text-muted); font-size:18px; line-height:1 }
+.close-tab:hover:not(:disabled) { color:var(--tm-danger-ink); background:var(--tm-danger-tint) }
 .file-tab span,#scope,#saveNote,#dirtyLabel,.meta button,.job-file,#locate { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block }
-.file-tab[aria-current=true] { color:var(--ink); font-weight:600 }
+.file-tab[aria-current=true] { color:var(--tm-text); font-weight:600 }
 .file-tab::before { content:''; display:block; border:1.4px solid currentColor; border-radius:2px; width:9px; height:12px; flex-shrink:0 }
-.file-tab[aria-current=true]::before { color:var(--teal) }
-.file-tab.changed::after { content:''; width:7px; height:7px; border-radius:50%; background:var(--amber); flex:none }
-#openFile { color:var(--teal) }
+.file-tab[aria-current=true]::before { color:var(--tm-primary-ink) }
+.file-tab.changed::after { content:''; width:7px; height:7px; border-radius:50%; background:var(--tm-warning-ink); flex:none }
+#openFile { color:var(--tm-primary-ink) }
 #workArea { display:flex; min-height:0; flex:1 }
 main { display:grid; min-width:0; grid-template-columns:minmax(0,1fr) clamp(390px,33%,590px); flex:1; min-height:0 }
 .document,aside { min-width:0; min-height:0; display:flex; flex-direction:column }
-.document { background:var(--paper) }
-.bar { min-height:58px; padding:9px 18px; flex-wrap:wrap; gap:8px; border-bottom:1px solid var(--rule); background:var(--card) }
-.segments { border:1px solid var(--rule); border-radius:8px; background:var(--soft); gap:0; padding:2px }
-.segments button { border:0; min-height:27px; background:none; padding:3px 14px; color:var(--muted) }
-.segments [aria-pressed=true] { color:var(--teal); background:var(--card); box-shadow:0 1px 3px #15324616; font-weight:650 }
-#dirtyLabel { max-width:180px; color:var(--amber) }
+.document { background:var(--tm-bg) }
+.bar { min-height:58px; padding:9px 18px; flex-wrap:wrap; gap:8px; border-bottom:1px solid var(--tm-border-subtle); background:var(--tm-surface) }
+.segments { border:1px solid var(--tm-border-subtle); border-radius:8px; background:var(--tm-bg-deep); gap:0; padding:2px }
+.segments button { border:0; min-height:27px; background:none; padding:3px 14px; color:var(--tm-text-muted) }
+.segments [aria-pressed=true] { color:var(--tm-primary-ink); background:var(--tm-elevated); font-weight:650 }
+#dirtyLabel { max-width:180px; color:var(--tm-warning-ink) }
 #history { margin-left:auto }
-#version { color:var(--teal); font-variant-numeric:tabular-nums }
+#version { color:var(--tm-primary-ink); font-variant-numeric:tabular-nums }
 #canvas { flex:1; min-height:0; overflow:hidden; position:relative }
-#fileStatus { padding:7px 20px; border-top:1px solid var(--rule); justify-content:space-between; gap:16px; background:var(--card) }
+#fileStatus { padding:7px 20px; border-top:1px solid var(--tm-border-subtle); justify-content:space-between; gap:16px; background:var(--tm-surface) }
 #fileKind { font-weight:600 }
 .empty { text-align:center; margin:auto }
 .empty div,#welcome h2,dialog h2 { font-size:20px; font-weight:650; margin:0 }
-aside { border-left:1px solid var(--rule) }
+aside { background:var(--tm-bg-deep); border-left:1px solid var(--tm-border-subtle) }
 .chat-title { font-size:13px; min-height:47px; padding:8px 16px 4px; border:0; gap:7px }
 .chat-title a { font-size:12px; margin-right:4px }
 .chat-title strong { font-size:15px }
-#connection { color:var(--teal); margin-right:auto }
-#connection.lost { color:var(--red) }
+#connection { color:var(--tm-success-ink); margin-right:auto }
+#connection.lost { color:var(--tm-danger-ink) }
 #policy { font-size:12px; padding-inline:7px }
-#chatScroll { overflow:auto; flex:1; padding:0 22px; overscroll-behavior:contain }
+#chatScroll { background:var(--tm-bg-deep); overflow:auto; flex:1; padding:0 22px; overscroll-behavior:contain }
 #welcome { margin:clamp(28px,12vh,140px) auto 0; max-width:330px; padding-bottom:20px }
-#welcome>span { font: bold 78px/.8 Georgia,serif; display:block; height:42px; color:var(--teal) }
-#welcome p { color:var(--muted); margin:8px 0 18px; line-height:1.8 }
+#welcome>span { font: bold 78px/.8 Georgia,serif; display:block; height:42px; color:var(--tm-primary-ink) }
+#welcome p { color:var(--tm-text-muted); margin:8px 0 18px; line-height:1.8 }
 #welcome button { margin:0 6px 6px 0 }
-#welcome b { color:var(--teal); font-size:16px }
-#messages article { border-bottom:1px solid var(--rule); padding:22px 0; overflow-wrap:anywhere }
+#welcome b { color:var(--tm-primary-ink); font-size:16px }
+#messages article { border-bottom:1px solid var(--tm-border-subtle); padding:22px 0; overflow-wrap:anywhere }
 #messages article:last-child { border:0 }
 .meta { gap:7px; margin-bottom:8px }
-.meta button { background:none; padding:0; min-height:0; font-size:12px; border:0; color:var(--teal); text-align:left; max-width:64% }
+.meta button { background:none; padding:0; min-height:24px; font-size:12px; border:0; color:var(--tm-primary-ink); text-align:left; max-width:64% }
 .meta time { margin-left:auto; white-space:nowrap }
 .meta .job-log { flex:none }
-#messages blockquote,#quote { border-left:3px solid var(--teal); background:var(--tint); padding:8px 12px; margin:0 0 8px; font-size:13px }
-#messages blockquote { white-space:pre-wrap; max-height:6.2em; overflow:auto; color:var(--muted) }
+#messages blockquote,#quote { border-left:3px solid var(--tm-primary); background:var(--tm-primary-tint); padding:8px 12px; margin:0 0 8px; font-size:13px }
+#messages blockquote { white-space:pre-wrap; max-height:6.2em; overflow:auto; color:var(--tm-text-muted) }
 .prompt,.reply,.error { white-space:pre-wrap; line-height:1.75 }
 .prompt { font-weight:600 }
-.result { margin:15px 0 5px; font-size:12px; font-weight:650; color:var(--teal) }
-.error { color:var(--red) }
+.result { margin:15px 0 5px; font-size:12px; font-weight:650; color:var(--tm-primary-ink) }
+.error { color:var(--tm-danger-ink) }
 #messages .actions { justify-content:flex-start; flex-wrap:wrap; gap:5px; margin-top:10px }
 #messages .actions button { font-size:12px; min-height:28px; padding:3px 8px }
-.reviewChange,#useAnswer { color:var(--teal); font-weight:600 }
-#composer { padding:12px 18px; border-top:1px solid var(--rule); position:relative }
-#alert { display:flex; align-items:center; justify-content:space-between; background:var(--warn); color:var(--amber); font-size:13px; padding:6px 9px; margin-bottom:7px; border-radius:5px }
+.reviewChange,#useAnswer { color:var(--tm-primary-ink); font-weight:600 }
+#composer { background:var(--tm-bg-deep); padding:12px 18px; border-top:1px solid var(--tm-border-subtle); position:relative }
+#alert { display:flex; align-items:center; justify-content:space-between; background:var(--tm-warning-tint); color:var(--tm-warning-ink); font-size:13px; padding:6px 9px; margin-bottom:7px; border-radius:5px }
 #quote { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center }
-#alert button,#quote button { border:0; color:var(--teal); padding:0; background:none; text-align:left; min-height:24px }
-#alert button,#dropQuote { font-size:18px; width:22px }
+#alert button,#quote button { border:0; color:var(--tm-primary-ink); padding:0; background:none; text-align:left; min-height:24px }
+#alert button,#dropQuote { font-size:18px; width:24px }
 #quoteText { white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; max-height:76px; grid-column:1/-1 }
 .context { font-size:12px; gap:12px; margin-bottom:8px }
-#scope { flex:1; color:var(--muted) }
+#scope { flex:1; color:var(--tm-text-muted) }
 .context label,summary { display:flex; align-items:center; gap:5px }
-summary { color:var(--teal); font-weight:550 }
+summary { color:var(--tm-primary-ink); font-weight:550 }
 summary::-webkit-details-marker { display:none }
 #references { position:relative }
-.popover { position:absolute; bottom:calc(100% + 10px); right:0; width:270px; padding:16px; box-shadow:0 6px 25px #102c4420; background:var(--card); border:1px solid var(--rule); border-radius:10px; z-index:2 }
+.popover { position:absolute; bottom:calc(100% + 10px); right:0; width:270px; padding:16px; background:var(--tm-elevated); border:1px solid var(--tm-border); border-radius:10px; z-index:2 }
 .popover small { display:block; margin:3px 0 8px }
 #referenceList { max-height:28vh; overflow:auto }
 #referenceList label { padding:6px 0; font-size:13px; overflow-wrap:anywhere }
-.compose-box { border-radius:12px; border:1px solid #c4d1d0; background:var(--card); padding:10px }
-.compose-box:focus-within { border-color:var(--teal); box-shadow:0 0 0 2px var(--tint) }
+.compose-box { border-radius:12px; border:1px solid var(--tm-border); background:var(--tm-surface); padding:10px }
+.compose-box:focus-within { border-color:var(--tm-primary); outline:1px solid var(--tm-focus) }
 #query,#answerDraft { width:100%; resize:vertical; padding:2px; border:none; outline:none; line-height:1.65; max-height:26vh; min-height:48px }
 .actions { justify-content:flex-end; gap:8px }
-#useAnswer { margin-right:auto }
+#actAccess { margin-right:auto; min-width:0; padding-inline:5px; font-size:12px }
+.compose-box .actions { flex-wrap:wrap }
+.compose-box .actions:has(#useAnswer:not([hidden])) { gap:4px }
+.compose-box .actions:has(#useAnswer:not([hidden])) button { padding-inline:6px; font-size:12px }
 #submitChat { min-width:73px }
 #hint { margin-top:7px; min-height:18px }
-dialog { border:1px solid var(--rule); border-radius:14px; color:inherit; width:min(94vw,570px); padding:24px; max-height:90dvh; background:var(--card) }
-dialog::backdrop { background:#122e4390 }
+dialog { border:1px solid var(--tm-border); border-radius:14px; color:inherit; width:min(94vw,570px); padding:24px; max-height:90dvh; background:var(--tm-elevated) }
+dialog::backdrop { background:var(--tm-backdrop) }
 dialog p { margin:5px 0 20px; font-size:13px; overflow-wrap:anywhere }
 dialog .actions { margin-top:20px }
 dialog label,dialog strong { font-weight:600; font-size:13px }
-dialog pre,#answerDraft { max-height:28vh; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; background:var(--soft); border-radius:7px; font:inherit; line-height:1.75; overflow:auto; margin:6px 0 14px }
-#answerDraft { background:var(--card); border:1px solid var(--teal) }
+dialog pre,#answerDraft { max-height:28vh; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; background:var(--tm-bg-deep); border-radius:7px; font:inherit; line-height:1.75; overflow:auto; margin:6px 0 14px }
+#answerDraft { background:var(--tm-surface); border:1px solid var(--tm-primary) }
 #reviewDialog { width:min(94vw,960px) }
 .comparison { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:15px }
 .comparison pre { max-height:56vh }
-mark { color:inherit; background:#f8dedb }
-#after mark { background:#c7f1e2 }
+mark { color:var(--tm-danger-ink); background:var(--tm-danger-tint) }
+#after mark { color:var(--tm-success-ink); background:var(--tm-success-tint) }
 #versionHistory { max-height:50vh; overflow:auto }
-#versionHistory>div { display:flex; align-items:center; gap:12px; border-top:1px solid var(--rule); padding:10px 0 }
+#versionHistory>div { display:flex; align-items:center; gap:12px; border-top:1px solid var(--tm-border-subtle); padding:10px 0 }
 #versionHistory button { margin-left:auto }
 @media (max-width:820px) {
   .mast { height:46px; padding-inline:8px; gap:5px }
-  .brand span { display:none }
+  .mast #brandName { display:none }
   .tab-group { max-width:180px; padding-right:4px }
   .file-tab { padding-inline:9px 4px }
   main { grid-template-columns:100%; grid-template-rows:minmax(0,1fr) minmax(300px,46%) }
   main:has(#quote:not([hidden])) { grid-template-rows:minmax(0,1fr) minmax(350px,48%) }
-  aside { border-top:1px solid var(--rule); border-left:none; overflow:auto }
+  aside { border-top:1px solid var(--tm-border-subtle); border-left:none; overflow:auto }
   .bar { padding:5px 10px; min-height:43px; gap:4px }
   #chatScroll { padding:0 13px; min-height:80px }
   #composer { padding:5px 10px }
@@ -158,108 +154,141 @@ mark { color:inherit; background:#f8dedb }
 
 /* Per-document controls are kept separate from the shared transcript. */
 .chat-title button { min-height:30px; padding-inline:8px }
-.chat-title button svg { color:var(--teal) }
+.chat-title button svg { color:var(--tm-primary-ink) }
 .agent-bar { padding:2px 16px 8px; min-height:36px; font-size:12px; gap:12px; flex-wrap:nowrap }
 .agent-bar #policy { min-height:25px; padding-block:2px }
 #agentSummary, #agentLogName { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-#agentSummary.enabled, #agentSettings.enabled { color:var(--teal) }
+#agentSummary.enabled, #agentSettings.enabled { color:var(--tm-primary-ink) }
+
+/* Red and yellow always mean recorded network use, regardless of theme. */
+.network-use { display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:0 0 8px }
+#agentUsage { padding:2px 16px 8px; background:var(--tm-surface); border-bottom:1px solid var(--tm-border-subtle) }
+.agent-bar:has(+ #agentUsage:not([hidden])) { border-bottom:none }
+[data-network=network] { --usage-bg:#b51b32; --usage-ink:#fff }
+[data-network=web] { --usage-bg:#ffdb43; --usage-ink:#382800 }
+.network-use button { min-height:25px; padding:2px 8px; font-size:12px; line-height:1.5; font-weight:650; gap:5px }
+.network-use button::before { content:'!'; font-weight:800; font-size:11px; text-align:center; height:13px; width:13px;
+  line-height:13px; border-radius:50%; border:1px solid currentColor }
+.network-use button:hover:not(:disabled) { text-decoration:underline }
+.network-use button[data-network], .network-use button[data-network]:hover:not(:disabled),
+#agentLogEvents details[data-network] b { background:var(--usage-bg); color:var(--usage-ink); border-color:transparent }
 
 /* Agent settings */
-#agentSettingsDialog { width:min(94vw,510px); padding-bottom:0 }
-#agentSettingsDialog .actions { position:sticky; bottom:0; background:var(--card); padding:12px 0 20px; margin-top:8px }
+#agentSettingsDialog { width:min(94vw,544px); padding-bottom:0; scroll-padding-bottom:66px; scrollbar-width:thin }
+#agentSettingsDialog footer { position:sticky; border-top:1px solid var(--tm-border-subtle); bottom:0; background:var(--tm-elevated); padding:12px 0 20px; margin-top:8px }
+#agentSettingsDialog .actions { margin-top:0 }
 #agentSettingsName { margin-bottom:14px }
 .agent-option, .agent-session-row, .agent-tools, .agent-tools-title { display:flex; align-items:center; gap:10px }
-.agent-option { cursor:pointer; justify-content:space-between; border-top:1px solid var(--rule); padding:14px 0 0; font-size:14px }
+.agent-option { cursor:pointer; justify-content:space-between; border-top:1px solid var(--tm-border-subtle); padding:14px 0 0; font-size:14px }
 .agent-option small { display:block; font-weight:400; margin-top:4px; line-height:1.65 }
 .agent-option input[type=checkbox] {
   appearance:none; order:1; cursor:pointer; flex:none; width:34px; height:20px; border-radius:12px;
-  background:#83959c; padding:3px;
+  background:var(--tm-text-muted); padding:3px;
 }
-.agent-option input::before { content:''; display:block; background:white; border-radius:50%; width:14px; height:14px }
-.agent-option input:checked { background:var(--teal) }
+.agent-option input::before { content:''; display:block; background:var(--tm-on-primary); border-radius:50%; width:14px; height:14px }
+.agent-option input:checked { background:var(--tm-primary) }
 .agent-option input:checked::before { transform:translateX(14px) }
 .agent-option input:disabled { cursor:default; opacity:.5 }
-.agent-option input:focus-visible, #agentLogScroll:focus-visible { outline:2px solid var(--teal); outline-offset:2px }
+.agent-option input:focus-visible, #agentLogScroll:focus-visible { outline:2px solid var(--tm-focus); outline-offset:2px }
 .agent-session-row { justify-content:space-between; margin:8px 0 15px }
-#agentReset { font-size:12px; min-height:27px; padding:3px 8px }
-#agentReset[aria-pressed=true], #agentSettingsStatus { background:var(--warn); color:var(--amber) }
-.agent-tools-title { padding-top:14px; border-top:1px solid var(--rule); justify-content:space-between }
+#agentReset, .agent-folder-actions button { font-size:12px; min-height:27px; padding:3px 8px }
+#agentReset[aria-pressed=true], #agentSettingsStatus { background:var(--tm-warning-tint); color:var(--tm-warning-ink) }
+#agentShared, #agentWeb { align-self:flex-start }
+#agentSharedFolder { margin:8px 0 12px; background:var(--tm-bg-deep); border-radius:8px; padding:10px 12px }
+#agentSharedPath { display:block; font-size:12px; overflow-wrap:anywhere; user-select:all; white-space:pre-wrap }
+.agent-folder-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:8px 0 }
+#agentPickShared { color:var(--tm-primary-ink) }
+#agentSharedFolder small { display:block }
+#agentAccessWarnings { margin:8px 0 0; padding:7px 10px; font-size:12px; background:var(--tm-warning-tint); color:var(--tm-warning-ink); border-radius:7px }
+.agent-option:has(#agentShared) { padding-bottom:12px }
+.agent-option:has(#agentShared:checked) { padding-bottom:0 }
+.agent-tools-title { margin-top:12px; padding-top:14px; border-top:1px solid var(--tm-border-subtle); justify-content:space-between }
 .agent-tools { margin-top:9px }
-.agent-tools .agent-option { border:0; padding:10px 12px; background:var(--soft); border-radius:8px; flex:1 }
+.agent-tools .agent-option { border:0; padding:10px 12px; background:var(--tm-bg-deep); border-radius:8px; flex:1 }
+.network-settings { margin-top:4px }
+.network-settings .agent-option { font-size:12px; gap:4px; font-weight:500 }
+.network-settings .agent-option:has(:disabled) { cursor:default; color:var(--tm-text-muted) }
+#agentNetworkDialog { width:min(94vw,448px); padding:clamp(14px,4vw,24px) }
+#agentNetworkDialog h2 { color:var(--tm-danger-ink); font-size:clamp(15px,4vw,18px); text-wrap:balance }
+#agentNetworkDialog p { line-height:1.75; margin:12px 0 }
+#agentNetworkRisk { color:var(--tm-text) }
+#agentNetworkConfirm { background:var(--tm-danger-ink); color:var(--tm-bg); font-weight:600; border-color:transparent }
+#agentNetworkConfirm:hover:not(:disabled) { filter:brightness(1.1) }
+#agentNetworkDialog .actions { flex-wrap:wrap }
 #agentSettingsDialog .agent-help { margin:8px 0 14px; font-size:12px; line-height:1.65 }
-#agentSettingsStatus { font-size:13px; margin-top:14px; padding:8px 12px; border-radius:7px; overflow-wrap:anywhere }
+#agentSettingsStatus { font-size:13px; margin-bottom:10px; max-height:20dvh; overflow:auto; padding:8px 12px; border-radius:7px; overflow-wrap:anywhere }
 
 /* The log is a sibling of the workspace, never a layer over the document. */
-#agentLog[aria-expanded=true] { color:var(--teal); background:var(--tint); border-color:#b5d9cf }
+#agentLog[aria-expanded=true] { color:var(--tm-primary-ink); background:var(--tm-primary-tint); border-color:var(--tm-primary) }
 #agentLogDialog {
   display:flex; flex-direction:column; min-width:0; min-height:0;
-  background:var(--card); container-type:inline-size;
+  background:var(--tm-bg); container-type:inline-size;
 }
-#workArea > #agentLogDialog { flex:none; width:clamp(362px,29vw,650px); border-left:1px solid var(--rule) }
+#workArea > #agentLogDialog { flex:none; width:clamp(362px,29vw,650px); border-left:1px solid var(--tm-border-subtle) }
 body > #agentLogDialog { flex:1 }
 #agentLogDialog header, .agent-log-filters, #agentLogStatus, .agent-log-meta, .log-file-tools {
   display:flex; gap:8px; align-items:center
 }
 #agentLogDialog header { padding:12px 14px 10px; min-height:50px }
 #agentLogDialog h2 { flex:none; font-size:15px; font-weight:650; margin:0 }
-#agentLogName { font-size:12px; color:var(--muted) }
+#agentLogName { font-size:12px; color:var(--tm-text-muted) }
 #agentLogDialog button { font-size:12px; min-height:26px; padding:3px 8px }
-#agentLogDialog #agentLogClose { font-size:21px; line-height:1; border:none; background:none; padding:2px 4px; color:var(--muted) }
-#agentLogDialog #agentLogClose:hover { color:var(--red) }
+#agentLogDialog #agentLogClose { font-size:21px; line-height:1; border:none; background:none; padding:2px 4px; color:var(--tm-text-muted) }
+#agentLogDialog #agentLogClose:hover { color:var(--tm-danger-ink) }
 .agent-log-filters { padding:0 14px }
 .agent-log-filters select { padding-inline:5px; font-size:12px }
-#agentLogSearch { flex:1; min-width:0; border:1px solid #bdcece; background:white; color:inherit;
+#agentLogSearch { flex:1; min-width:0; border:1px solid var(--tm-border); background:var(--tm-surface); color:inherit;
   padding:6px 10px; font:inherit; font-size:12px; border-radius:7px; appearance:none }
-#agentLogSearch:focus { border-color:var(--teal); outline:2px solid var(--tint) }
-#agentLogStatus, #agentLogDialog footer { padding:9px 14px; font-size:12px; color:var(--muted) }
+#agentLogSearch:focus { border-color:var(--tm-primary); outline:2px solid var(--tm-focus) }
+#agentLogStatus, #agentLogDialog footer { padding:9px 14px; font-size:12px; color:var(--tm-text-muted) }
 #agentLogStatus { gap:5px; flex-wrap:wrap; font-variant-numeric:tabular-nums }
-#agentLogStatus button { color:var(--teal); background:transparent; border:0; min-height:0; padding:0 2px }
-#agentLogSync { color:var(--teal); margin-left:auto }
-#agentLogSync.error { color:var(--red) }
-#agentLogDialog footer { background:var(--soft); flex:none; max-height:36%; overflow:auto }
+#agentLogStatus button { color:var(--tm-primary-ink); background:transparent; border:0; min-height:0; padding:0 2px }
+#agentLogSync { color:var(--tm-success-ink); margin-left:auto }
+#agentLogSync.error { color:var(--tm-danger-ink) }
+#agentLogDialog footer { background:var(--tm-bg-deep); flex:none; max-height:36%; overflow:auto }
 #agentLogDialog footer small { display:block; margin-top:5px; font-size:11px }
 .log-file-tools { justify-content:space-between }
-#agentLogDialog #agentLogFile { padding:0; background:none; border:none; font-weight:600; color:var(--teal) }
+#agentLogDialog #agentLogFile { padding:0; background:none; border:none; font-weight:600; color:var(--tm-primary-ink) }
 #agentLogFile::before { content:''; width:6px; height:6px; border:solid currentColor;
   border-width:0 1.5px 1.5px 0; transform:rotate(-45deg); margin:0 3px }
 #agentLogFile[aria-expanded=true]::before { transform:rotate(45deg) }
-#agentLogPath { color:var(--ink); display:block; margin:5px 0; overflow-wrap:anywhere; user-select:all }
+#agentLogPath { color:var(--tm-text); display:block; margin:5px 0; overflow-wrap:anywhere; user-select:all }
 #agentLogError { overflow-wrap:anywhere }
-#agentLogScroll { min-height:0; flex:1; overflow:auto; border-block:1px solid var(--rule);
+#agentLogScroll { min-height:0; flex:1; overflow:auto; border-block:1px solid var(--tm-border-subtle);
   overscroll-behavior:contain; scrollbar-width:thin; overflow-anchor:none }
 #agentLogScroll:focus-visible { outline-offset:-2px }
-#agentLogEvents details { border-bottom:1px solid var(--rule) }
+#agentLogEvents details { border-bottom:1px solid var(--tm-border-subtle) }
 #agentLogEvents summary {
   display:grid; grid-template-columns:10px 120px 74px minmax(0,1fr) auto; gap:8px;
-  color:var(--ink); padding:10px 14px; font-size:13px; font-weight:400
+  color:var(--tm-text); padding:10px 14px; font-size:13px; font-weight:400
 }
 #agentLogEvents summary::before {
-  content:''; display:block; width:6px; height:6px; border:solid var(--muted); border-width:1.5px 1.5px 0 0;
+  content:''; display:block; width:6px; height:6px; border:solid var(--tm-text-muted); border-width:1.5px 1.5px 0 0;
   transform:rotate(45deg); margin-left:1px;
 }
 #agentLogEvents details[open] summary::before { transform:rotate(135deg) }
 #agentLogEvents summary:focus-visible { outline-offset:-2px }
-#agentLogEvents details[open] summary { background:var(--paper); position:sticky; top:0; z-index:1 }
-#agentLogEvents time, .agent-log-meta span { font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums }
-#agentLogEvents b { font-size:12px; font-weight:600; text-align:center; padding:3px 6px; border-radius:5px;
-  background:var(--soft); color:#445865 }
-#agentLogEvents [data-type=model] b { background:var(--tint); color:var(--teal) }
-#agentLogEvents [data-type=tool] b { background:#eaf1fd; color:#225a94 }
-#agentLogEvents [data-type=error] b { background:#fff0ed; color:var(--red) }
+#agentLogEvents details[open] summary { background:var(--tm-bg); position:sticky; top:0; z-index:1 }
+#agentLogEvents time, .agent-log-meta span { font-size:12px; color:var(--tm-text-muted); font-variant-numeric:tabular-nums }
+#agentLogEvents b { font-size:12px; font-weight:600; text-align:center; padding:3px 6px; border-radius:var(--tm-radius-pill);
+  border:1px solid var(--tm-border); background:var(--tm-bg-deep); color:var(--tm-text-muted) }
+#agentLogEvents [data-type=model] b { background:var(--tm-primary-tint); border-color:var(--tm-primary); color:var(--tm-primary-ink) }
+#agentLogEvents [data-type=tool] b { background:var(--tm-special-tint); border-color:var(--tm-special); color:var(--tm-special-ink) }
+#agentLogEvents [data-type=error] b, #agentLogEvents [data-failed] b { background:var(--tm-danger-tint); border-color:var(--tm-danger); color:var(--tm-danger-ink) }
 #agentLogEvents summary span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-#agentLogEvents [data-type=error] summary span { color:var(--red) }
-#agentLogEvents .copy-prompt { color:var(--teal); border-color:#b5d9cf; font-weight:600; justify-self:end }
+#agentLogEvents [data-type=error] summary span, #agentLogEvents [data-failed] summary span { color:var(--tm-danger-ink) }
+#agentLogEvents .copy-prompt { color:var(--tm-primary-ink); border-color:var(--tm-primary); font-weight:600; justify-self:end }
 #agentLogEvents section { padding:10px 14px 15px; overflow-wrap:anywhere }
 #agentLogEvents strong { display:block; font-size:13px; margin:10px 0 5px }
 .agent-log-meta { gap:7px; flex-wrap:wrap }
 .agent-log-meta span { margin-right:auto }
 #agentLogEvents pre {
   font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere;
-  background:var(--soft); padding:10px; border-radius:6px; overflow:auto;
+  background:var(--tm-bg-deep); padding:10px; border-radius:6px; overflow:auto;
   margin:0; max-height:min(42vh,440px); tab-size:2;
 }
 #agentLogEvents .log-prompt { max-height:none; overflow:visible; user-select:text }
-#agentLogEmpty { padding:32px 20px; text-align:center; color:var(--muted); font-size:13px }
+#agentLogEmpty { padding:32px 20px; text-align:center; color:var(--tm-text-muted); font-size:13px }
 #agentLogMore { display:flex; margin:18px auto }
 @container (max-width:590px) {
   #agentLogEvents summary { grid-template-columns:10px auto 1fr auto; gap:4px 8px }
@@ -276,27 +305,32 @@ body > #agentLogDialog { flex:1 }
 @media (max-width:1150px) {
   #workArea { flex-direction:column; overflow-y:auto }
   #workArea:has(> #agentLogDialog:not([hidden])) main { flex:1 0 430px }
-  #workArea > #agentLogDialog { width:100%; height:clamp(320px,38dvh,580px); border-left:0; border-top:1px solid var(--rule) }
+  #workArea > #agentLogDialog { width:100%; height:clamp(320px,38dvh,580px); border-left:0; border-top:1px solid var(--tm-border-subtle) }
 }
 @media (max-width:820px) {
   .chat-title { min-height:36px; padding:4px 10px 2px; gap:5px }
   .chat-title strong { margin-right:auto }
   .chat-title button { padding:2px 7px; min-height:26px }
   .agent-bar { padding:2px 10px 5px; gap:7px; min-height:32px }
+  #agentUsage { padding:1px 10px 5px; gap:4px }
+  .network-use button { font-size:11px; padding-inline:5px; gap:3px }
   #agentSettingsDialog { padding:16px 16px 0 }
-  #agentSettingsDialog .actions { padding:10px 0 15px }
+  #agentSettingsDialog footer { padding:10px 0 15px }
   #workArea:has(> #agentLogDialog:not([hidden])) main { flex:1 0 max(530px,70dvh) }
   #workArea > #agentLogDialog { height:clamp(400px,66dvh,620px) }
 }
 @media (max-width:355px) {
+  .actions:has(#useAnswer:not([hidden])) #submitChat { min-width:0 }
+  .actions:has(#useAnswer:not([hidden])) #submitChat svg { display:none }
   #agentSummary { font-size:11px; letter-spacing:-.3px }
   .chat-title a { margin-right:0 }
   #agentLogStatus { font-size:11px; flex-wrap:wrap }
   .agent-tools .agent-option { padding:8px }
+  .network-settings .agent-option { padding:8px 5px; font-size:11px }
+  #agentSharedFolder { padding-inline:8px }
+  .agent-folder-actions button { padding-inline:5px }
 }
 @media (max-height:650px) {
-  #agentSettingsDialog .actions { border-top:1px solid var(--rule) }
-  #agentSettingsDialog { scroll-padding-bottom:64px }
   .agent-option { padding-top:8px }
   #agentSettingsName, .agent-session-row, #agentSettingsDialog .agent-help { margin-bottom:9px }
 }

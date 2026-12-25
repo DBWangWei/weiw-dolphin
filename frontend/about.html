@@ -1,0 +1,32 @@
+<dialog id="aboutDialog" aria-labelledby="aboutHeading" data-workshop>
+  <div class="about-heading">
+    <div>
+      <p lang="en">Dolphin reading workspace</p>
+      <h2 id="aboutHeading">关于 dolphin</h2>
+    </div>
+    <button type="button" id="aboutClose" aria-label="关闭关于窗口" autofocus>×</button>
+  </div>
+  <div class="about-content">
+    <img class="about-icon" width="160" height="160" alt="卵石与海浪围成的 D，浪尖藏着海豚的背鳍">
+    <p class="about-version" lang="en">Version {{APP_VERSION}}</p>
+    <p>读到一段值得细看的文字，选中它，点 <b>Ask</b> 向 Codex 提问。你可以接着追问，也可以从回答里挑一句，用它改写原文。</p>
+    <p>用 <b>Act</b> 给论文加批注、修订 Markdown 和 HTML，或在音视频里标出值得重听的片段。工作台在本机保存对话和修订历史，方便你回到之前的版本。</p>
+    <p>欢迎在 <a href="https://github.com/DBWangWei/weiw-dolphin" target="_blank" rel="noopener noreferrer">GitHub</a> 参与开发、报告问题或分享使用建议。</p>
+    <p class="about-footer">作者　Wei Wang（weiwcs AT ust.hk）<span>开发协作　Codex</span></p>
+  </div>
+</dialog>
+<script data-workshop>
+(() => {
+  const dialog = document.getElementById('aboutDialog');
+  const open = document.getElementById('aboutButton');
+  const icon = document.getElementById('appIcon').href;
+  document.getElementById('brandIcon').src = icon;
+  dialog.querySelector('.about-icon').src = icon;
+  open.addEventListener('click', () => {
+    dialog.showModal();
+    dialog.scrollTop = 0;
+  });
+  document.getElementById('aboutClose').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => open.focus({preventScroll:true}));
+})();
+</script>

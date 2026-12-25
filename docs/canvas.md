@@ -1,6 +1,6 @@
 # Canvas 与 Agent 的接口 · v1
 
-[返回首页](../README.md) · [动作设计与路线图](../DESIGN.md) · [类型定义](../frontend/canvas.d.ts) · [文本视图](../frontend/text_canvas.js) · [PDF 视图](../frontend/pdf_canvas.js) · [讲稿视图](../frontend/slide_canvas.js) · [共享对话](../workspace.py) · [保存与恢复](../file_store.py)
+[返回首页](../README.md) · [动作设计与路线图](../DESIGN.md) · [类型定义](../frontend/canvas.d.ts) · [文本视图](../frontend/text_canvas.js) · [PDF 视图](../frontend/pdf_canvas.js) · [播放器](../frontend/media_canvas.js) · [讲稿视图](../frontend/slide_canvas.js) · [共享对话](../workspace.py) · [保存与恢复](../file_store.py)
 
 设想你在 Markdown 预览里选中链接文字 **ABC**，提问后切到另一个文件。回答里有一句 **DEF GHI**，你想用其中的 **GHI** 修改初始选区。正确结果是第一个文件里的 `[ABC](report.pdf)` 变成 `[GHI](report.pdf)`。链接地址、其他同名文字和第二个文件都应保持原样。
 
@@ -8,7 +8,7 @@
 
 ## 快速试用
 
-在仓库目录启动文件工作台。可省略路径，再点「打开文件」多选。下面用两份练习文件演示，**接受修订会改动练习文件**。希望保留仓库原样时，请先复制[示例目录](../examples/workspace/)再打开副本。
+在仓库目录启动文件工作台。可省略路径，再点「打开文件」多选。Markdown、HTML、TXT、PDF 和[本地音视频](#播放器与时间范围)可以共用工作台。下面用两份练习文件演示，**接受修订会改动练习文件**。希望保留仓库原样时，请先复制[示例目录](../examples/workspace/)再打开副本。
 
 ```sh
 # macOS
@@ -56,15 +56,16 @@ python3 reader.py --workspace examples/workspace/brief.md examples/workspace/evi
 | 责任 | 代码入口 |
 | --- | --- |
 | 呈现内容、读取文字、选区与导航 | [createTextCanvas](../frontend/text_canvas.js)、[createPdfCanvas](../frontend/pdf_canvas.js) 和 [讲稿 Canvas](../frontend/slide_canvas.js) |
+| 媒体流、播放器、时间范围与批注 | [MediaFile](../media_source.py)、[createMediaPlayerCanvas](../frontend/media_canvas.js)、[MediaGrant 和 MediaNotes](../media_canvas.py) |
 | 冻结请求、按文件分配任务、接收和确认结果 | [Workspace.submit / worker / propose / write](../workspace.py) |
 | 验证引用、组装上下文、校验提案、重定位范围 | [capture / prepare / plan / current_span](../workspace_model.py) |
 | 解码、备份、写回、恢复 | [StoredFile](../file_store.py) 和 [PDF 适配器](../pdf_reflow.py) |
 
 ## 批注、演示和正文操作
 
-多文件工作台通过 [CanvasActions](../frontend/canvas_actions.js) 接入本地工具栏和右侧「动作」建议。阅读视图用 [Canvas 标记层](../frontend/canvas_marks.js) 绘制批注、遮盖和定位提示。源码可添加批注，预览中只画出能精确映射的标记。文件旁的 `原文件名.weiw.json` 在首次保存批注时创建，打开原文件时自动读取。遮盖是临时演示状态，可见区域投影略过遮盖文字，明确选择的原文、附近文字、全文和源码仍可包含它。
+多文件工作台通过 [CanvasActions](../frontend/canvas_actions.js) 接入本地工具栏和右侧 Act 建议。阅读视图用 [Canvas 标记层](../frontend/canvas_marks.js) 绘制批注、遮盖和定位提示。源码可添加批注，预览中只画出能精确映射的标记。文件旁的 `原文件名.weiw.json` 在首次保存批注时创建，打开原文件时自动读取。遮盖是临时演示状态，可见区域投影略过遮盖文字，明确选择的原文、附近文字、全文和源码仍可包含它。
 
-要让助手标记所有表示质数的 prime，可在 **设置** 开启 Python，点 **动作**。程序读取当前保存的源码，结合上下文判断，再循环提交单处标记。展开 **核对批注位置** 检查选词、颜色和页码，点 **采用动作**。自动采用批注可独立开启。离线的 **查找 → 全部高亮** 沿用查找栏精确匹配，无需模型。
+要让助手标记所有表示质数的 prime，可在 **设置** 开启 Python，勾选「全文」，选「可批注」，点 **Act 执行**。程序读取当前保存的源码，结合上下文判断，再循环提交单处标记。展开 **核对批注位置** 检查选词、颜色和页码，点 **采用动作**。自动采用批注可独立开启。离线的 **查找 → 全部高亮** 沿用查找栏精确匹配，无需模型。
 
 [DESIGN.md](../DESIGN.md) 包含可运行示例、批注格式、重新定位规则、写入边界和后续设想。
 
@@ -119,6 +120,29 @@ const selection = {
 
 文件视图使用同一套 Unicode 码点偏移，范围 `[start, end)`，换行在内存中统一为 LF。浏览器把选区转成 `{start, end, text}`，服务端校验基础版本和原文是否完全相同。原文仅可引用时只有 `text`，可另附只读的上下文。定位标签或文字相同不代表指向同一份文件。
 
+## 播放器与时间范围
+
+把录音或视频作为独立标签打开。播放器支持的音频扩展名有 `mp3 wav m4a ogg oga opus weba flac aac`，视频有 `mp4 m4v webm mov ogv mkv`。实际解码取决于浏览器和系统。浏览器用 `<audio>` 或 `<video>` 读取本机服务的媒体流，支持 HTTP Range 跳转。服务只接受该工作台和本次打开实例对应的媒体地址，原文件保持只读。
+
+**用户操作**　在原生播放条下方的时间轴上点击跳转、拖动选段。也可以填写起止秒数，点「选取时间段」。写好批注后点「保存批注」，与媒体同目录的 `*.weiw.json` 会保存时间、颜色和文字。点击笔记的时间标签即可定位。打开一段至少 3 秒的录音，等待时长出现，在浏览器控制台逐行试用以下接口。最后一行会保存一条真实批注。
+
+```js
+const player = window.canvasActions
+player.discover()
+player.seek(1.25)
+const here = player.getLocation()
+const clip = player.selectTime(1, 3)
+await player.playSelection()
+player.pause()
+player.makeVisible(here)
+await player.annotate(clip, "复听并核对单位", "green")
+```
+
+- `play()`、`pause()` 控制正常播放。跳转和选段接口接收秒数。位置用 `anchor.timeMs` 表示，选段用 `startMs`、`endMs` 表示。播放位置改变不会移动选段。切换文件后重新获取 `window.canvasActions`。
+- `read()` 导出文件名和时间信息。Ask 和 Act 可看到文件名、当前位置、时长、暂停状态、选段时间和本轮提供的文字。没有自动转录或画面识别，音视频不能作为全文引用。可另选一份文字稿作为参考。
+- Act 的「播放控制」可以建议 `play`、`pause` 或 `seek`。选段且允许批注时增加 `note`。服务校验跳转秒数、颜色和原选段，拒绝正文写入。用户可在「提示词」中调整[音视频模板](../prompts/workspace_media.md)。
+- 例子中，用户把 1–3 秒交给助手后，再选 4–6 秒。旧建议的批注仍保存到 1–3 秒。原媒体指纹不符时，旧批注会标为「失去定位」。
+
 ## PDF 原件、阅读视图和编辑正文
 
 打开[两页示例](../examples/workspace/predictions.pdf)。第一页的图在阅读视图里保持原样。第二页表格的数字来自文字层，可选取并提问。
@@ -138,35 +162,36 @@ const selection = {
 - **无选区**时只发当前可见内容，可提问。需要修订时请明确选取文字或勾选全文。
 - **全文与引用文件**按提交时的完整源文本发送，PDF 发送提取后的正文。HTML 源码可能包含注释、脚本、链接和隐藏数据。持续会话中，已发送的引用可能保留在后续上下文中。发送前请确认内容适合交给模型。上下文 JSON 上限为 10 万字符，超出会提示缩小范围。
 - **追问**显式携带引用摘录、上一问、上一条回答的前 4,500 个字符和原始引文。若原始选区依然有效，服务端会重新定位。上次选了全文或引用其他文件，不会自动再次发送整份文件。共享栏的其余聊天记录不自动附带。开启持续会话后，Codex 可接续本文件过去的对话。
-- **工具** 开启后，提问和选区修订仅提供授权摘录。点「动作」或勾选「全文」会给沙箱一份已保存的完整正文。编程动作勾选全文时，初始提示只给出文件长度和版本，程序可分段读 `source.txt`。工具输出可能进入提示词。以前明确引用的文件不会挂载到沙箱。
-- **偏好和模板**使用相同数据目录中的全局偏好与当前文件偏好。提交时固定有效规则、[通用模板](../prompts/workspace_common.md)、问题或[修订模板](../prompts/workspace_revision.md)及适用的追问、偏好模板。可点「提示词」调整。偏好学习从用户指令提取信号，放弃修订不会撤回已学到的偏好。
+- **编程工具**默认只获得本轮选区或可见文字的副本。只有明确勾选「全文」时，`source.txt` 才使用完整正文。若全文令上下文过长，启用 Python 或 Bash 时可以只传文件长度和版本，由程序分段读取。工具输出可能进入提示词。其他引用文件不会挂载到沙箱。
+- **[共享目录和联网](../DESIGN.md#共享文件夹与联网)** 按文档分别授权。共享文件可读入本轮上下文或单独导入沙箱，明确的 Act 还能直接保存共享文件。写入后可以点击完整路径打开文件，右键可定位文件或复制终端命令。Codex 网页搜索、Python requests 和 Bash curl 分别授权。黄色提示表示使用过网页搜索，红色提示表示程序已发起联网请求。点击提示可查看日志。
+- **偏好和模板**使用相同数据目录中的全局偏好与当前文件偏好。提交时固定有效规则、[通用模板](../prompts/workspace_common.md)、问答模板或 Act 的[动作](../prompts/workspace_action.md)与[正文补充](../prompts/workspace_revision.md)模板及适用的追问、偏好模板。可点「提示词」调整。偏好学习从用户指令提取信号，放弃修订不会撤回已学到的偏好。
 
 问题和修订交给最多四个后台线程，通过[本机 Codex CLI](../codex_client.py)调用模型。持续会话按文件排队，工具和持续会话均可单独关闭。浏览器通过 `GET /updates?since=…` 接收状态。模型可以远程推理。工作台的确认菜单只控制文档写入，不授予 Codex 执行命令或访问其他路径的权限。
 
 ## 谁能决定写入范围
 
-**点「修订」时，模型可以提交一段替换文本。** `selection`、`nearby` 和 `document` 决定替换的范围。模型也可返回空的 `edits` 数组，只解释原因。一次最多一项替换。[服务端](../workspace_model.py)检查目标，再按[确认策略](../workspace.py)决定是否等待用户核对。
+**Ask 只回答。Act 让模型在本轮允许清单中选择动作。** 服务端依据有效选区、视图和 `writeAccess` 生成 `canvasActions`。没有明确选区或全文授权时画布只开放显示操作。共享文件写入由独立开关控制。勾选全文可以只做批注，改写还需「可改正文」。[参见完整权限表](../DESIGN.md#ask-与-act-如何分流)。
 
-- 改写 ABC 为 DEF，返回 `DEF`。删除选区，返回空字符串。在 ABC 后补一句，返回包含原文和新增句子的完整替换稿。若需要明确的前插、后插、删除或批注，可点「动作」请求建议，或使用本地工具栏。跨文件移动和任意坐标写入不对模型开放。
-- `send` 发起问答、修订或动作建议。`suggestAction: true` 生成一条直接建议或一组经校验的单处操作。程序修改正文时始终要求预览确认。用户采用时，视图操作在本页执行，`adopt` 从服务端原始记录取出写入参数。工具栏的 `annotate` 管理批注，`canvasEdit` 提交正文编辑。
+- 改写 ABC 为 DEF，用 `replace` 返回 `DEF`。删除选区用 `delete`，在 ABC 后补一句用 `insertAfter`，只返回新增文字。跨文件移动和直接指定任意坐标写入不对模型开放。
+- `send` 发起Ask 或 Act。Act 允许一次直接建议或一组经校验的程序操作。程序修改正文时始终要求预览确认。用户采用时，视图操作在本页执行，`adopt` 从服务端原始记录取出写入参数。工具栏的 `annotate` 管理批注，`canvasEdit` 提交正文编辑。
 - `replace` 用用户选定或编辑过的回答直接替换初始选区。`edit` 保存手动编辑。`restore` 恢复历史版本。后三种都无需再次调用模型。
 - `confirm` 和 `discard` 处理待确认提案。打开、关闭、改确认设置、选择版本和写磁盘都由用户及本机工作台控制。模型没有这些操作的调用权限。
 
-点击「修订」会补上 `Revise:` 并提交。服务端按请求生成 `allowed`，模型只能返回其中一个目标和替换内容，或者不给出修改。举例来说，选中 Markdown 链接里的 ABC 后，下面的建议只会替换三个字符。
+选中 Markdown 链接里的 ABC，允许 Act 改正文。下面的建议只会替换三个字符。
 
 ```json
-{"answer":"建议把缩写改为 GHI。","edits":[{"id":"selection","text":"GHI"}]}
+{"answer":"建议把缩写改为 GHI。","canvasAction":{"op":"replace","text":"GHI","query":"","color":""}}
 ```
 
-| 模型可选目标 | 实际操作 | 默认确认 |
+| 操作 | 实际范围 | 默认确认 |
 | --- | --- | --- |
-| `selection` | 只替换原始选区。也可不调用模型，直接采用或编辑已回答的全文或片段 | 自动写入 |
-| `nearby` | 为局部衔接替换包含选区的上下文窗口。需改到选区，前后都没变时按选区处理。HTML 预览不提供此权限 | 查看差异后确认 |
-| `document` | 只有主动勾选「全文」才提供此目标。此时模型返回当前文件的完整新正文 | 查看差异后确认 |
+| `replace`、`insertBefore`、`insertAfter`、`delete` | 精确选区或其边界 | 自动写入 |
+| `rewriteNearby` | 为局部衔接替换含选区的上下文窗口。需改到选区，前后没变时按选区处理。HTML 预览不提供此权限 | 超出选区后先预览 |
+| `rewriteDocument` | 勾选「全文」并允许改正文，返回完整新正文 | 先预览 |
 
-「每次修订确认」会让正文替换和工具编辑进入预览。「无需确认」自动写入可接受的提案。请求途中更改策略时采用提交时与处理时较严格的一项。已经进入预览的提案仍需处理。手动保存源码及版本恢复由用户直接发起。
+「每次修订确认」会让正文替换和工具编辑进入预览。「无需确认」自动写入可接受的直接提案。编程工具改正文仍需确认。请求途中更改策略时采用提交时与处理时较严格的一项。已经进入预览的提案仍需处理。手动保存源码及版本恢复由用户直接发起。
 
-**例如选中一处 ABC，要求把整篇所有 ABC 改成 DEF**。局部模式没有 `document` 权限。模型应说明范围不足，越权目标会被拒绝。若要精确替换，可在「查找」中检查命中数量，点「全部替换」。这一操作按原始全文做字面替换，包含链接、属性和长词中的子串。也可开启 Python，勾选「全文」，点「动作」请求程序逐处调用 `replace`，再核对正文差异。勾选「全文」点「修订」则是一次整篇重写，无法保证找齐所有匹配项或只改变目标词。建议保留确认并核对差异。逐项审核与跨文件批量替换列于 [TODO](../TODO.md)。
+**例如选中一处 ABC，要求把整篇所有 ABC 改成 DEF**。局部模式没有 `rewriteDocument` 权限。模型应说明范围不足，越权目标会被拒绝。若要精确替换，可在「查找」中检查命中数量，点「全部替换」。这一操作按原始全文做字面替换，包含链接、属性和长词中的子串。也可开启 Python，勾选「全文」，选择「可改正文」，点 Act 请求程序逐处调用 `replace`，再核对正文差异。模型也可选择 `rewriteDocument` 整篇重写，无法保证找齐所有匹配项或只改变目标词。建议保留确认并核对差异。逐项审核与跨文件批量替换列于 [TODO](../TODO.md)。
 
 Markdown 写回 Markdown，TXT 和 PDF 写回文字。HTML 预览内局部替换按纯文本转义，源码视图和全文改写会将模型给出的 HTML 写入磁盘。工作台的受限预览不能保证写回的源文件安全。把 HTML 当网页运行前，请检查脚本、事件属性和资源链接。
 
@@ -191,7 +216,7 @@ Markdown 写回 Markdown，TXT 和 PDF 写回文字。HTML 预览内局部替换
 python3 -m pip install -r requirements-pdf.txt playwright==1.58.0
 python3 -m playwright install chromium
 python3 -m unittest discover -v
-python3 -m unittest tests.canvas_browser tests.text_canvas_browser tests.workspace_browser tests.pdf_browser tests.actions_browser tests.agent_panel_browser -v
+python3 -m unittest tests.canvas_browser tests.text_canvas_browser tests.workspace_browser tests.pdf_browser tests.actions_browser tests.agent_panel_browser tests.media_browser tests.sharing_browser tests.network_browser tests.branding_browser -v
 ```
 
-[后台测试](../tests/test_workspace.py)、[文件保存测试](../tests/test_file_store.py)、[文本视图测试](../tests/text_canvas_browser.py)、[PDF 视图测试](../tests/pdf_browser.py)和[浏览器联调](../tests/workspace_browser.py)使用临时文件与模拟回答。Windows 可将 `python3` 换成 `py -3`。日常运行工作台无需安装 Playwright 或 TypeScript。
+[后台测试](../tests/test_workspace.py)、[文件保存测试](../tests/test_file_store.py)、[文本视图测试](../tests/text_canvas_browser.py)、[PDF 视图测试](../tests/pdf_browser.py)和[浏览器联调](../tests/workspace_browser.py)使用临时文件与模拟回答。Windows 可将 `python3` 换成 `py -3`。[播放器测试](../tests/media_browser.py)使用静音 WAV，本机有 FFmpeg 时也会生成无声 WebM 测试播放和跳转。日常运行工作台无需安装 Playwright、FFmpeg 或 TypeScript。

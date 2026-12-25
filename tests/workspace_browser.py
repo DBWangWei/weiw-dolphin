@@ -179,6 +179,37 @@ class WorkspaceTests(WorkspaceBrowserCase):
         self.assertEqual(self.b.read_text(encoding="utf-8"), "<p>参考值 32</p>")
         self.assertEqual(self.model.call_count, 2)
 
+    def test_ask_is_explicit_and_act_keeps_permissions_separate(self):
+        p = self.page
+        self.select("ABC")
+        expect(p.locator("#actAccess")).to_have_value("edit")
+        p.select_option("#actAccess", "annotate")
+        p.fill("#query", "Revise: 这个前缀代表什么意思？")
+        p.click("#submitChat")
+        expect(p.locator(".reply")).to_have_count(1)
+        payload = json.loads(self.model.call_args.args[0].splitlines()[-1])
+        self.assertNotIn("canvasActions", payload)
+        expect(p.locator("#actAccess")).to_be_disabled()
+        p.check("#whole")
+        p.select_option("#actAccess", "edit")
+        self.select("ABC")
+        expect(p.locator("#actAccess")).to_have_value("annotate")
+        p.fill("#query", "Revise:  ")
+        expect(p.locator("#agentAction")).to_be_disabled()
+        expect(p.locator("#submitChat")).to_be_enabled()
+        self.model.return_value = dict(
+            answer="超出授权", canvasAction=dict(op="none", color="", query="", text="")
+        )
+        p.fill("#query", "尝试改写")
+        p.click("#agentAction")
+        expect(p.locator(".reply")).to_have_count(2)
+        payload = json.loads(self.model.call_args.args[0].splitlines()[-1])
+        self.assertIn("highlight", payload["canvasActions"])
+        self.assertIn("hide", payload["canvasActions"])
+        self.assertNotIn("revealNext", payload["canvasActions"])
+        self.assertNotIn("replace", payload["canvasActions"])
+        self.assertEqual(self.a.read_text(encoding="utf-8"), self.source)
+
     def test_switch_tab_during_revision_and_edit_source(self):
         p = self.page
         self.another()
@@ -189,19 +220,19 @@ class WorkspaceTests(WorkspaceBrowserCase):
             gate.wait(10)
             return {
                 "answer": "已改写建议",
-                "edits": [{"id": "selection", "text": "DEF"}],
+                "canvasAction": dict(op="replace", text="DEF", query="", color=""),
             }
 
         self.model.side_effect = respond
         self.select("ABC")
         p.fill("#query", "改成 DEF")
-        p.click("#revMode")
+        p.click("#agentAction")
         expect(p.locator(".result")).to_contain_text("处理中")
         p.locator(".close-tab").first.click()
         expect(p.locator("#alert")).to_contain_text("任务正在处理")
         self.select("ABC")
         p.fill("#query", "为何要改？")
-        expect(p.locator("#revMode")).to_be_disabled()
+        expect(p.locator("#agentAction")).to_be_disabled()
         expect(p.locator("#submitChat")).to_be_enabled()
         p.locator(".file-tab").last.click()
         p.click("#sourceView")
@@ -243,11 +274,15 @@ class WorkspaceTests(WorkspaceBrowserCase):
         p = self.page
         self.model.return_value = {
             "answer": "建议全文",
-            "edits": [{"id": "document", "text": "# 改写后"}],
+            "canvasAction": dict(
+                op="rewriteDocument", text="# 改写后", query="", color=""
+            ),
         }
         p.check("#whole")
+        expect(p.locator("#actAccess")).to_have_value("annotate")
+        p.select_option("#actAccess", "edit")
         p.fill("#query", "Revise: 改标题")
-        p.click("#submitChat")
+        p.press("#query", "Enter")
         expect(p.locator(".reviewChange")).to_be_visible()
         p.click(".close-tab")
         expect(p.locator("#alert")).to_contain_text("确认或放弃")

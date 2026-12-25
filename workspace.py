@@ -1,6 +1,7 @@
 """One shared conversation, explicit read references and exactly one writable file per task."""
 
 import json
+import os
 import re
 import secrets
 import sqlite3
@@ -14,24 +15,30 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import agent_runtime
+import file_links
 import sandbox_runner
 from agent_journal import SWITCHES, AgentJournal
 from annotations import MAX_ITEMS, AnnotationStore, check_mark
 from canvas_edits import annotation_movement, plan_edit
-from document import asset, clean_text, packed
+from document import asset, clean_text, packed, themed_page
 from errors import ReaderError
+from file_exchange import READ_TOOLS, WRITE_TOOL, FileExchange
 from file_store import StoredFile
+from media_canvas import MediaGrant, MediaNotes, capture_media
+from media_source import MEDIA_TYPES, MediaFile, media_url
 from pdf_reflow import page_geometry
 from preferences import Preferences, _now
+from shared_files import SharedFolder, default_folder
 from templates import Templates
 from workspace_model import (
+    CONTENT,
     MARKS,
     MAX_CONTEXT,
+    act_grant,
     capture,
     current_span,
     plan,
     prepare,
-    validate_action,
 )
 
 
@@ -42,7 +49,7 @@ def choose_files():
             "/usr/bin/osascript",
             "-e",
             """
-        set filesChosen to choose file with prompt "打开文档" with multiple selections allowed
+        set filesChosen to choose file with prompt "打开文档或音视频" with multiple selections allowed
         set paths to {}
         repeat with f in filesChosen
             set p to POSIX path of f
@@ -63,13 +70,17 @@ def choose_files():
             "-c",
             """
 import json
+import sys
 from tkinter import Tk, filedialog
 root = Tk()
 root.withdraw()
 root.attributes('-topmost', True)
-print(json.dumps(filedialog.askopenfilenames(parent=root, title="打开文档",
-    filetypes=[("Documents", "*.md *.markdown *.txt *.html *.htm *.pdf")])))
+documents = "*.md *.markdown *.txt *.html *.htm *.pdf"
+media = " ".join("*"+x for x in sys.argv[1:])
+filters = [("Documents and media", documents+" "+media), ("Media", media), ("All files","*")]
+print(json.dumps(filedialog.askopenfilenames(parent=root, title="打开文档或音视频",filetypes=filters)))
 """,
+            *MEDIA_TYPES,
         ]
     try:
         result = subprocess.run(command, capture_output=True, timeout=300)
@@ -89,6 +100,65 @@ print(json.dumps(filedialog.askopenfilenames(parent=root, title="打开文档",
         ) from exc
 
 
+def choose_shared_folder():
+    """The native directory picker is the only source of custom folder grants."""
+    mac = sys.platform == "darwin"
+    if mac:
+        command = [
+            "/usr/bin/osascript",
+            "-e",
+            'POSIX path of (choose folder with prompt "选择允许智能助手读写的共享文件夹")',
+        ]
+    else:
+        command = [
+            sys.executable,
+            "-I",
+            "-X",
+            "utf8",
+            "-c",
+            """
+import json
+from tkinter import Tk, filedialog
+root = Tk()
+root.withdraw()
+root.attributes('-topmost', True)
+print(json.dumps(filedialog.askdirectory(parent=root, title="选择助手共享文件夹", mustexist=True)))
+""",
+        ]
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=300)
+        if result.returncode:
+            if mac and b"(-128)" in result.stderr:
+                return None
+            raise OSError()
+        name = (
+            result.stdout.decode().removesuffix("\n")
+            if mac
+            else json.loads(result.stdout)
+        )
+        if not name:
+            return None
+        if "\n" in name or "\r" in name or not Path(name).is_absolute():
+            raise ValueError()
+        return Path(name)
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        raise ReaderError("无法选择共享目录，请检查系统文件选择器。") from exc
+
+
+def reveal_folder(path):
+    """A user click may reveal the authorized folder, never open an individual file."""
+    try:
+        if sys.platform == "win32":
+            os.startfile(str(path), "explore")
+        else:
+            program = "/usr/bin/open" if sys.platform == "darwin" else "xdg-open"
+            subprocess.run(
+                [program, str(path)], timeout=10, check=True, capture_output=True
+            )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ReaderError("无法打开系统文件管理器，请复制共享路径。") from exc
+
+
 class Workspace:
     request_limit = 12_000_001  # UTF-8 manual source edits, up to 2M code points.
 
@@ -96,7 +166,7 @@ class Workspace:
         # Keep the browser bundle matched to the Python process even if the
         # checkout changes while this server has documents open.
         self._page = self._page_template()
-        self._prompts = asset("prompts.html")
+        self._prompts = themed_page("prompts.html")
         self.directory = data_dir
         self.templates = Templates(data_dir / "prompts", workspace=True)
         self.token = secrets.token_urlsafe(32)
@@ -127,6 +197,9 @@ class Workspace:
             )
         self.journal = AgentJournal(self.log)
         self.agents = {}
+        self.network_usage = {}
+        self.picked_folders = {}
+        self.default_shared = str(default_folder())
         self.session_queues = {}
         self.retries = {}
         self.backend = sandbox_runner.backend()
@@ -151,13 +224,20 @@ class Workspace:
             raise ReaderError(
                 "这个文件已是当前 PDF 的输出副本，请从原始 PDF 继续编辑。"
             )
-        doc = StoredFile(path, self.directory)
+        is_media = source.suffix.lower() in MEDIA_TYPES
+        doc = (MediaFile if is_media else StoredFile)(path, self.directory)
         if any(doc.output in (d.path, d.output) for d in self.docs.values()):
             doc.close()
             raise ReaderError("输出文件已在工作台中打开，无法同时编辑。")
         try:
-            self.agents[doc.doc_id] = self.journal.open(doc.doc_id)
-            self.annotations[doc.doc_id] = AnnotationStore(doc)
+            config = self.journal.open(doc.doc_id)
+            self._migrate_shared(doc, config)
+            self.agents[doc.doc_id] = config
+            usage = self.journal.network_usage(doc.doc_id)
+            self.network_usage[doc.doc_id] = set().union(*usage.values())
+            self.annotations[doc.doc_id] = (
+                MediaNotes if is_media else AnnotationStore
+            )(doc)
         except Exception:
             doc.close()
             raise
@@ -168,7 +248,80 @@ class Workspace:
                 "SELECT id,payload FROM messages WHERE document=?", (doc.doc_id,)
             ):
                 self.chat[k] = json.loads(body)
+                if k in usage:
+                    self.chat[k]["networkUsed"] = sorted(usage[k])
         self.serial += 1
+
+    def _migrate_shared(self, doc, config):
+        """Rename only a previously authorized default. A collision never merges folders."""
+        old = default_folder(legacy=True)
+        new = default_folder()
+        if config["sharedPath"] != str(old) or not config["sharedIdentity"]:
+            return
+        if old in doc.path.parents or any(
+            old in d.path.parents for d in self.docs.values()
+        ):
+            return
+        try:
+            if old.exists():
+                if new.exists() or new.is_symlink():
+                    return
+                prior = SharedFolder(old)
+                if prior.identity != config["sharedIdentity"]:
+                    return
+                old.rename(new)
+            elif not new.exists():
+                return
+            # Also handles a restart between rename and commit or another
+            # document that used the same folder.
+            if SharedFolder(new).identity != config["sharedIdentity"]:
+                return
+        except (ReaderError, OSError):
+            return
+        config.update(sharedPath=str(new), revision=config["revision"] + 1)
+        with closing(sqlite3.connect(self.log)) as db, db:
+            db.execute(
+                "UPDATE agent_config SET config=? WHERE document=?",
+                (packed(config), doc.doc_id),
+            )
+            rows = db.execute(
+                "SELECT id,payload FROM messages WHERE document=? AND payload LIKE '%sharedWrites%'",
+                (doc.doc_id,),
+            ).fetchall()
+            for job, body in rows:
+                entry = json.loads(body)
+                saved = [
+                    json.loads(d)
+                    for (d,) in db.execute(
+                        "SELECT data FROM agent_events WHERE document=? AND job=? AND kind='shared.result' ORDER BY seq",
+                        (doc.doc_id, job),
+                    )
+                ]
+                for receipt in entry.get("sharedWrites", []):
+                    if receipt.get("folder") != str(old):
+                        continue
+                    receipt.update(
+                        folder=str(new), folderIdentity=config["sharedIdentity"]
+                    )
+                    for i, info in enumerate(saved):
+                        if (
+                            info.get("folder") == str(old)
+                            and info.get("path") == receipt["path"]
+                            and info.get("action") == WRITE_TOOL
+                            and info.get("status") == "ok"
+                        ):
+                            receipt["sha256"] = info.get("sha256")
+                            saved.pop(i)
+                            break
+                db.execute(
+                    "UPDATE messages SET payload=? WHERE id=?", (packed(entry), job)
+                )
+        self.journal.append(
+            doc.doc_id,
+            "",
+            "info",
+            dict(action="migrateShared", previous=str(old), folder=str(new)),
+        )
 
     def close_file(self, doc):
         """Drop the open lease and in-memory cards, retaining all persisted history."""
@@ -187,6 +340,8 @@ class Workspace:
         del self.opened[doc.doc_id]
         del self.annotations[doc.doc_id]
         del self.agents[doc.doc_id]
+        del self.network_usage[doc.doc_id]
+        self.picked_folders.pop(doc.doc_id, None)
         self.retries.pop(doc.doc_id, None)
 
     def agent_status(self, key):
@@ -204,7 +359,86 @@ class Workspace:
             else self.retries.get(key, {}).get(self.docs[key].version),
             busy=busy,
             backend=self.backend,
+            sharedPath=cfg["sharedPath"] or self.default_shared,
+            defaultSharedPath=self.default_shared,
+            networkUsed=sorted(self.network_usage[key]),
         )
+
+    def _protected(self):
+        # Resolve the current list at each operation, including tabs opened
+        # while the model was thinking. Hold self.lock through host file I/O.
+        paths = [self.directory, Path(__file__).resolve().parent]
+        for doc in self.docs.values():
+            paths.extend((doc.path, doc.output, self.annotations[doc.doc_id].path))
+        return paths
+
+    def _pick_shared(self, raw):
+        with self.lock:
+            doc = self.check_opened(raw)
+        if not self.picker.acquire(blocking=False):
+            raise ReaderError("文件选择器已打开。")
+        try:
+            path = choose_shared_folder()
+            with self.lock:
+                self.check_opened(raw)
+                folder = SharedFolder(path, self._protected) if path else None
+                if folder:
+                    self.picked_folders[doc.doc_id] = (
+                        str(folder.path),
+                        folder.identity,
+                    )
+                return dict(
+                    self.view(), pickedSharedPath=str(folder.path) if folder else None
+                )
+        finally:
+            self.picker.release()
+
+    def _authorize_folder(self, key, raw):
+        old = self.agents[key]
+        name = raw.get("sharedPath", old["sharedPath"] or self.default_shared)
+        if not raw.get("shared") and name == (old["sharedPath"] or self.default_shared):
+            return None
+        picked, identity = self.picked_folders.get(key, (None, None))
+        if not isinstance(name, str) or not name:
+            raise ReaderError("请通过系统选择器指定共享文件夹。")
+        if name == picked:
+            expected = identity
+        elif name == self.default_shared:
+            expected = None
+        elif name == old["sharedPath"] and old["sharedIdentity"]:
+            expected = old["sharedIdentity"]
+        else:
+            raise ReaderError("请通过系统选择器指定共享文件夹。")
+        folder = SharedFolder(Path(name), self._protected)
+        if expected and folder.identity != expected:
+            raise ReaderError("共享目录已改变，请重新选择。")
+        return folder
+
+    def _active_folder(self, cfg):
+        if not cfg["shared"]:
+            raise ReaderError("当前文件未启用共享文件夹。")
+        folder = SharedFolder(Path(cfg["sharedPath"]), self._protected)
+        if folder.identity != cfg["sharedIdentity"]:
+            raise ReaderError("共享目录已变更。请打开助手设置，重新确认目录。")
+        return folder
+
+    def _reveal_shared(self, raw):
+        with self.lock:
+            key = self.check_opened(raw).doc_id
+            folder = self._active_folder(self.agents[key])
+            if raw.get("sharedPath") != str(folder.path):
+                raise ReaderError("共享目录已切换，请核对设置。")
+            fields = dict(action="reveal", folder=str(folder.path), origin="user")
+            self.journal.append(key, "", "shared.request", fields)
+        try:
+            reveal_folder(folder.path)
+        except ReaderError as exc:
+            self.journal.append(
+                key, "", "shared.result", dict(fields, status="error", message=str(exc))
+            )
+            raise
+        self.journal.append(key, "", "shared.result", dict(fields, status="ok"))
+        return self.view()
 
     def agent_log(self, query):
         with self.lock:
@@ -214,13 +448,26 @@ class Workspace:
         try:
             self.journal.append(job["documentId"], job["id"], kind, data)
         except sqlite3.Error:
+            if kind in ("network.request", "network.sent"):
+                raise ReaderError("无法记录程序联网操作，已取消请求。") from None
+            if kind == "shared.request":
+                raise ReaderError("无法记录共享文件操作，本次访问已取消。") from None
             with self.lock:
                 job["warning"] = "未能完整保存日志，请检查磁盘空间和权限。"
+        if kind in ("web.request", "web.result", "network.sent"):
+            tool = "web" if kind.startswith("web.") else data["tool"]
+            with self.lock:
+                self.network_usage[job["documentId"]].add(tool)
+                job["networkUsed"] = sorted({*job.get("networkUsed", []), tool})
+                self.serial += 1
         phase = {
+            "network.sent": "程序正在联网",
             "request": "等待模型",
             "cli.thread": "已连接会话",
             "cli.turn": "模型正在处理",
             "tool": "正在沙箱执行",
+            "shared.request": "正在访问共享目录",
+            "web.request": "正在查阅网页",
             "output": "正在核对输出",
             "response": "正在核对回答",
         }.get(kind)
@@ -250,6 +497,18 @@ class Workspace:
                 return str(Path(*parts[-n:]))
         return str(doc.path)
 
+    def media_resource(self, path):
+        match = re.fullmatch(r"/media/([0-9a-f]{32})/([0-9]{1,16})/([0-9]{1,16})", path)
+        if not match:
+            raise ReaderError("无效的媒体地址。")
+        doc_id, opened, version = match.groups()
+        with self.lock:
+            doc = self.check_opened(dict(documentId=doc_id, opened=int(opened)))
+            self.check_base(doc, int(version))
+            if not isinstance(doc, MediaFile):
+                raise ReaderError("这个文件不是媒体。")
+            return doc.open_stream(), doc.mime
+
     def pdf_resource(self, path):
         match = re.fullmatch(
             r"/pdf/([0-9a-f]{32})/([0-9]{1,16})/([0-9]{1,16})/"
@@ -264,6 +523,8 @@ class Workspace:
             if self.opened[doc_id] != int(opened):
                 raise ReaderError("文档已重新打开。")
             self.check_base(doc, int(version))
+            if doc.format != "pdf":
+                raise ReaderError("当前文件不是 PDF。")
             if page is None:
                 return doc.pdf_bytes(mode == "original")
             number = int(page)
@@ -283,30 +544,34 @@ class Workspace:
                 asset(p)
                 for p in (
                     "workspace.css",
+                    "file_links.css",
                     "text_canvas.css",
                     "pdf_canvas.css",
+                    "media_canvas.css",
                     "canvas_marks.css",
                     "canvas_tools.css",
                 )
             ),
             "TOOLS": asset("canvas_tools.html"),
-            "DIALOGS": asset("canvas_dialogs.html"),
+            "DIALOGS": asset("canvas_dialogs.html") + asset("media_canvas.html"),
             "SCRIPTS": "\n;\n".join(
                 asset(p)
                 for p in (
                     "canvas_marks.js",
                     "text_canvas.js",
                     "pdf_canvas.js",
+                    "media_canvas.js",
                     "canvas_actions.js",
                     "canvas_tools.js",
                     "agent_log.js",
                     "agent_panel.js",
+                    "file_links.js",
                     "workspace.js",
                 )
             ),
         }
         return re.sub(
-            r"\{\{([A-Z_]+)\}\}", lambda m: values[m[1]], asset("workspace.html")
+            r"\{\{([A-Z_]+)\}\}", lambda m: values[m[1]], themed_page("workspace.html")
         )
 
     def document(self, boot):
@@ -326,6 +591,11 @@ class Workspace:
                     opened=self.opened[d.doc_id],
                     name=self.label(d),
                     format=d.format,
+                    mediaUrl=media_url(
+                        d.doc_id, self.opened[d.doc_id], d.version, self.token
+                    )
+                    if isinstance(d, MediaFile)
+                    else None,
                     version=d.version,
                     text=d.text,
                     output=d.output.name,
@@ -349,12 +619,25 @@ class Workspace:
                     data["suggestion"] = {
                         k: data["suggestion"][k] for k in ("version", "count", "op")
                     }
+                if item.get("sharedWrites"):
+                    data["sharedWrites"] = [
+                        file_links.describe(write) for write in item["sharedWrites"]
+                    ]
                 if item["id"] in reviewing:
                     data["reviewing"] = True
-                data["target"] = current_span(
-                    item.get("_reserved", item.get("target")),
-                    histories[item["documentId"]],
-                )
+                doc = self.docs[item["documentId"]]
+                if isinstance(doc, MediaFile):
+                    if item.get("mediaId") != doc.fingerprint:
+                        data.update(
+                            target=None,
+                            suggestion=None,
+                            warning="媒体已更换，原有时间定位与操作已失效。",
+                        )
+                else:
+                    data["target"] = current_span(
+                        item.get("_reserved", item.get("target")),
+                        histories[item["documentId"]],
+                    )
                 return data
 
             return dict(
@@ -379,6 +662,7 @@ class Workspace:
                 j["id"] == skip
                 or j["documentId"] != doc.doc_id
                 or j["kind"] == "question"
+                or (j["kind"] == "act" and j["writeAccess"] != "edit")
                 or j["status"] == "error"
             ):
                 continue
@@ -396,6 +680,12 @@ class Workspace:
 
     def action(self, raw):
         action = raw.get("action")
+        if action == "sharedFile":
+            return file_links.handle(self, raw)
+        if action == "revealShared":
+            return self._reveal_shared(raw)
+        if action == "pickShared":
+            return self._pick_shared(raw)
         if action == "open":
             if not self.picker.acquire(blocking=False):
                 raise ReaderError("文件选择器已打开。")
@@ -420,8 +710,13 @@ class Workspace:
                 if self.agent_status(key)["busy"]:
                     raise ReaderError("请等本文件的任务完成后再更改助手设置。")
                 self.agents[key] = self.journal.configure(
-                    key, self.agents[key], raw, self.backend
+                    key,
+                    self.agents[key],
+                    raw,
+                    self.backend,
+                    folder=self._authorize_folder(key, raw),
                 )
+                self.picked_folders.pop(key, None)
                 self.retries.pop(key, None)
             elif action == "close":
                 self.check_base(doc, raw.get("base"))
@@ -435,6 +730,17 @@ class Workspace:
                     doc.format == "pdf" and not doc.text.strip()
                 ):
                     raise ReaderError("当前视图只读。")
+                if isinstance(doc, MediaFile):
+                    if (
+                        action != "annotate"
+                        or raw.get("view") != "preview"
+                        or "marks" in raw
+                        or raw.get("kind", "note") != "note"
+                    ):
+                        raise ReaderError("媒体只支持时间批注。")
+                    self.annotations[doc.doc_id].edit(raw)
+                    self.serial += 1
+                    return self.view()
                 if action == "annotate" and raw.get("op") == "add" and "marks" in raw:
                     records = raw["marks"]
                     if (
@@ -464,6 +770,8 @@ class Workspace:
             elif action in ("edit", "restore"):
                 doc = self.get(raw.get("documentId"))
                 self.check_base(doc, raw.get("base"))
+                if isinstance(doc, MediaFile):
+                    raise ReaderError("无法修改媒体原件。")
                 self.check_locks(doc)
                 if action == "restore":
                     version = raw["version"]
@@ -519,6 +827,18 @@ class Workspace:
             raise ReaderError("已经采用或正在核对这条建议。")
         suggestion = entry["suggestion"]
         op = suggestion["op"]
+        if isinstance(doc, MediaFile):
+            if (
+                op != "note"
+                or entry.get("mediaId") != doc.fingerprint
+                or not entry.get("target")
+            ):
+                raise ReaderError("媒体或原始时间段无效。")
+            self.annotations[doc.doc_id].add_suggestion(
+                raw.get("revision"), entry["target"], suggestion
+            )
+            self.record_adoption(key)
+            return
         if op in ("marks", "changes"):
             self.check_base(doc, suggestion["version"])
             if op == "marks":
@@ -636,6 +956,8 @@ class Workspace:
                 else self.get(ref.get("documentId"))
             )
             self.check_base(other, ref.get("version"))
+            if isinstance(other, MediaFile):
+                raise ReaderError("音视频没有可供引用的正文。")
             if other.format == "pdf" and not other.text.strip():
                 raise ReaderError("引用的 PDF 没有文字层，无法提供给模型。")
             if other.doc_id in seen:
@@ -662,13 +984,29 @@ class Workspace:
         instruction = (
             "用回答替换原文" if direct else clean_text(raw.get("message"), 6000).strip()
         )
-        revision = direct or instruction.startswith("Revise:")
-        suggest = raw.get("suggestAction") is True
+        # Explicit Ask always stays read-only, even when quoting a Revise: command.
+        # Older clients omitted mode. Keep their prefix and inert proposal protocol.
+        legacy = "mode" not in raw
+        mode = raw.get("mode")
+        if not legacy and (
+            direct or mode not in ("ask", "act") or raw.get("suggestAction")
+        ):
+            raise ReaderError("请使用 Ask 或 Act 提交。")
+        if mode == "ask" and (
+            raw.get("continueId") or raw.get("writeAccess") not in (None, "view")
+        ):
+            raise ReaderError("Ask 只允许提问。")
+        revision = direct or (legacy and instruction.startswith("Revise:"))
+        suggest = mode == "act" or (legacy and raw.get("suggestAction") is True)
         if suggest and (
-            revision or raw.get("answerId") or raw.get("view") == "original"
+            revision
+            or (legacy and raw.get("answerId"))
+            or raw.get("view") == "original"
         ):
             raise ReaderError("请直接选择当前文档的内容，再请求动作建议。")
-        if not instruction or (not direct and revision and not instruction[7:].strip()):
+        if not instruction or (
+            not direct and (revision or mode == "act") and instruction == "Revise:"
+        ):
             raise ReaderError("请填写问题或修改要求。")
         if doc.format == "pdf" and not doc.text.strip():
             raise ReaderError("此 PDF 没有可提取的文字，仅可阅读。")
@@ -683,6 +1021,17 @@ class Workspace:
                 raise ReaderError("对照原件时仅可就选区或可见内容提问。")
         elif view not in ("preview", "source"):
             raise ValueError("view")
+        media = isinstance(doc, MediaFile)
+        media_state = None
+        if media:
+            self.check_opened(raw)
+            if (
+                view != "preview"
+                or legacy
+                or direct
+                or raw.get("scope") not in ("selection", "visible")
+            ):
+                raise ReaderError("媒体仅支持对播放位置或时间段使用 Ask / Act。")
         parent = None
         surroundings = None
         if direct or raw.get("answerId") is not None:
@@ -693,11 +1042,19 @@ class Workspace:
                 or item["kind"] == "replace"
             ):
                 raise ReaderError("回答不属于这份文档。")
-            target = current_span(item.get("target"), doc.history())
+            if media and item.get("mediaId") != doc.fingerprint:
+                raise ReaderError("原回答对应的媒体文件已变化。")
+            target = (
+                item.get("target")
+                if media
+                else current_span(item.get("target"), doc.history())
+            )
             # An earlier whole-file read grants no authority to resend the file.
             if target and target.get("whole"):
                 target = None
             quote = item["quote"]
+            if mode == "act" and item["view"] != view:
+                raise ReaderError("请切回引用回答时的原始视图，再提交 Act。")
             view = item["view"]
             if not direct:
                 excerpt = clean_text(
@@ -711,9 +1068,17 @@ class Workspace:
                     parentAnswer=item["answer"][:4500],
                     originalPassage=quote,
                 )
-            if revision and not target:
+            if (
+                not media
+                and (revision or suggest)
+                and (not target or view == "original")
+            ):
                 raise ReaderError("没有有效的原文选区，请重新选择要替换的文字。")
         else:
+            target = None
+        if media:
+            media_state, target, quote = capture_media(doc, raw, target)
+        elif not parent and not direct:
             target, quote = capture(doc, raw)
             if view == "original" and target:
                 raise ReaderError("对照原件不能指定当前正文的坐标。")
@@ -728,7 +1093,15 @@ class Workspace:
                 raise ReaderError("请先选择能准确对应源码的文字或明确选择全文。")
             self.check_locks(doc, target)
         references = self.references(raw, doc)
-        kind = "replace" if direct else "revision" if revision else "question"
+        kind = (
+            "replace"
+            if direct
+            else "revision"
+            if revision
+            else "act"
+            if mode == "act"
+            else "question"
+        )
         job = dict(
             id=jid,
             documentId=doc.doc_id,
@@ -744,6 +1117,8 @@ class Workspace:
             status="queued",
             _policy=self.policy,
         )
+        if media:
+            job["mediaId"] = doc.fingerprint
         if direct:
             edit = {"id": "selection", "text": raw.get("text")}
             proposal = plan(doc, {"selection": target}, {"edits": [edit]}, view)
@@ -782,10 +1157,48 @@ class Workspace:
             )
             suggest = job["suggestAction"] = True
             job["continued"] = previous["id"]
+        grant = None
+        if suggest:
+            grant = (
+                MediaGrant.discover(media_state, target, raw.get("writeAccess", "view"))
+                if media
+                else act_grant(
+                    doc,
+                    view,
+                    target,
+                    raw.get("writeAccess", "edit" if legacy else "view"),
+                    legacy=legacy,
+                    mask_state=raw.get("maskState", "empty"),
+                )
+            )
+            job["writeAccess"] = grant.access
+            if mode == "act" and grant.access == "edit":
+                self.check_locks(doc, target)
+                if retry:
+                    job["_policy"] = "always"
+        has_sandbox = bool(tools)
+        web = cfg["web"] and view != "original"
+        network = tuple(t for t in tools if cfg[t + "Network"])
+        exchange = None
+        if cfg["shared"] and view != "original":
+            folder = self._active_folder(cfg)
+            writable = mode == "act" and not retry
+            exchange = FileExchange(folder, self.lock, writable)
+            tools += READ_TOOLS
+            if writable:
+                tools += (WRITE_TOOL,)
         prefs = Preferences(self.directory / "preferences.json", doc.doc_id)
         settings = prefs.state()
         template, _ = self.templates.capture(
-            "action" if suggest else kind, bool(parent), settings["enabled"]
+            "media"
+            if media
+            else "act"
+            if mode == "act"
+            else "action"
+            if suggest
+            else kind,
+            bool(parent),
+            settings["enabled"],
         )
         prompt, allowed = prepare(
             doc,
@@ -803,11 +1216,17 @@ class Workspace:
             template,
             settings,
             surroundings=surroundings,
-            suggest=suggest,
-            tool_rules=agent_runtime.rules(tools, suggest, whole) if tools else "",
+            media=media_state,
+            grant=grant,
+            has_sandbox=has_sandbox,
+            tool_rules=agent_runtime.rules(
+                tools, grant, whole, web=web, network=network
+            )
+            if tools or web
+            else "",
         )
         job.update(
-            _auto=cfg["autoMarks"] and not retry,
+            _auto=bool(grant and grant.may_mark and cfg["autoMarks"] and not retry),
             _annotation_revision=self.annotations[doc.doc_id].revision,
             phase="等待前一轮会话"
             if persistent and doc.doc_id in self.session_queues
@@ -824,8 +1243,15 @@ class Workspace:
                 version=doc.version,
                 session=persistent,
                 tools=tools,
+                web=web,
+                network=network,
+                sharedPath=cfg["sharedPath"] if exchange else None,
                 scope=raw.get("scope"),
                 action=suggest,
+                mode=mode or kind,
+                writeAccess=grant.access if grant else "edit" if revision else "view",
+                operations=grant.ops if grant else (),
+                policy=job["_policy"],
                 autoMarks=job["_auto"],
             ),
         )
@@ -841,6 +1267,10 @@ class Workspace:
             tools,
             persistent,
             whole,
+            grant,
+            exchange,
+            web,
+            network,
         )
         if not persistent:
             self.pool.submit(self.worker, *args)
@@ -884,15 +1314,14 @@ class Workspace:
         if latest:
             suggestion = latest.get("suggestion") or {}
             context["lastAction"] = dict(
-                op=suggestion.get("op"),
+                op=latest.get("operation", suggestion.get("op")),
                 count=suggestion.get("count"),
-                adopted=bool(latest.get("adopted")),
+                adopted=bool(latest.get("adopted") or latest.get("version")),
                 added=latest.get("added"),
             )
         return context
 
-    def suggest(self, job, doc, item, program):
-        suggestion = program or validate_action(item, job["target"])
+    def suggest(self, job, doc, suggestion, program):
         job["suggestion"] = suggestion
         if not suggestion:
             return
@@ -931,13 +1360,106 @@ class Workspace:
                 f"\n工作台已核对 {len(marks)} 处，新增 {job['added']} 条批注。"
             )
 
+    def act(self, job, doc, snapshot, grant, allowed, result, program):
+        """Use the same host-side edit planner and policy for every Act response."""
+        if job["kind"] == "act" and result.get("edits"):
+            raise ReaderError("Act 返回了多余的修订指令，未执行。")
+        suggestion = program or grant.validate(result.get("canvasAction"))
+        op = suggestion["op"] if suggestion else "none"
+        job["operation"] = op
+        if isinstance(grant, MediaGrant):
+            if program:
+                raise ReaderError("不能将程序写入媒体。")
+            doc.assert_current()
+            job["suggestion"] = suggestion
+            if op == "note":
+                suggestion["durationMs"] = grant.duration_ms
+                store = self.annotations[doc.doc_id]
+                if job["_auto"] and store.revision == job["_annotation_revision"]:
+                    store.add_suggestion(store.revision, job["target"], suggestion)
+                    job.update(adopted=True, added=1)
+                    self.event(job, "adopted", dict(added=1, automatic=True))
+            return None
+        if program:
+            self.check_base(doc, snapshot.version)
+            if op == "marks" and grant.may_mark:
+                end = grant.offset + (
+                    len(snapshot.text) if grant.whole else len(job["quote"])
+                )
+                if not all(
+                    grant.offset <= m["start"] < m["end"] <= end
+                    for m in program["marks"]
+                ):
+                    raise ReaderError("程序批注超出授权范围。")
+            elif op != "changes" or not grant.may_replace_source:
+                raise ReaderError("程序操作超出本轮权限。")
+        if job["kind"] != "act" or (op not in CONTENT and op != "changes"):
+            self.suggest(job, doc, suggestion, program)
+            return None
+        if op == "changes":
+            # Program edits always require one full diff review, even under 'never'.
+            job["_policy"] = "always"
+            raw = (
+                dict(op="patches", changes=program["changes"])
+                if "changes" in program
+                else dict(op="replace", text=program["text"])
+            )
+            job["_movement"] = annotation_movement(raw)
+            return plan_edit(snapshot, dict(raw, whole=True, view="source"))
+        if op in ("rewriteNearby", "rewriteDocument"):
+            scope = "nearby" if op == "rewriteNearby" else "document"
+            return plan(
+                doc,
+                allowed,
+                {"edits": [{"id": scope, "text": suggestion["text"]}]},
+                job["view"],
+            )
+        span = allowed["selection"]
+        job["_op"] = op
+        return plan_edit(
+            snapshot,
+            dict(
+                suggestion,
+                start=span["start"],
+                end=span["end"],
+                quote=job["quote"],
+                view=job["view"],
+            ),
+        )
+
     def worker(
-        self, job, prompt, allowed, prefs, settings, snapshot, tools, persistent, whole
+        self,
+        job,
+        prompt,
+        allowed,
+        prefs,
+        settings,
+        snapshot,
+        tools,
+        persistent,
+        whole,
+        grant,
+        exchange,
+        web,
+        network,
     ):
         revision = job["kind"] == "revision"
         key = job["documentId"]
 
         def event(kind, data):
+            if (
+                kind == "shared.result"
+                and data.get("status") == "ok"
+                and data.get("action") == WRITE_TOOL
+            ):
+                with self.lock:
+                    receipt = {
+                        k: data[k]
+                        for k in ("folder", "path", "bytes", "created", "sha256")
+                    }
+                    receipt["folderIdentity"] = exchange.folder.identity
+                    job.setdefault("sharedWrites", []).append(receipt)
+                    self.serial += 1
             self.event(job, kind, data)
 
         try:
@@ -956,19 +1478,21 @@ class Workspace:
                         + prompt
                     )
             event("started", dict(version=snapshot.version))
-            suggest = job.get("suggestAction", False)
-            source = snapshot.text if suggest or whole else job["quote"]
+            source = snapshot.text if whole else job["quote"]
             result, program = agent_runtime.run_turn(
                 prompt,
                 revision,
                 settings["enabled"],
-                suggest,
+                grant,
                 tools,
                 session,
                 event,
                 snapshot,
                 source,
                 whole,
+                exchange=exchange,
+                web=web,
+                network=network,
             )
             with self.lock:
                 if session and cfg["id"] != session["id"]:
@@ -979,9 +1503,13 @@ class Workspace:
                 job["answer"] = clean_text(
                     result["answer"], MAX_CONTEXT, empty=bool(program)
                 )
-                if suggest:
-                    self.suggest(job, doc, result.get("canvasAction"), program)
-                proposal = plan(doc, allowed, result, job["view"]) if revision else None
+                proposal = None
+                if grant:
+                    proposal = self.act(
+                        job, doc, snapshot, grant, allowed, result, program
+                    )
+                elif revision:
+                    proposal = plan(doc, allowed, result, job["view"])
                 if proposal:
                     self.propose(job, doc, *proposal)
                 else:
@@ -1062,15 +1590,17 @@ class Workspace:
         except sqlite3.Error:
             # The file has its own durable version. Never offer to apply it twice.
             entry["warning"] = "本条对话未能写入历史库，关闭工作台前请复制保存。"
-        if job["kind"] in ("question", "revision"):
+        if job["kind"] in ("question", "revision", "act"):
             self.event(
                 job,
                 "done",
                 dict(
                     answer=job["answer"],
                     version=job.get("version"),
+                    operation=job.get("operation"),
                     suggestion=job.get("suggestion"),
                     adopted=bool(job.get("adopted")),
+                    sharedWrites=job.get("sharedWrites", []),
                 ),
             )
         key = job["documentId"]
@@ -1078,7 +1608,9 @@ class Workspace:
         if (
             job.get("suggestAction")
             and not job.get("suggestion")
+            and job.get("operation") == "none"
             and not job.get("continued")
+            and not job.get("sharedWrites")
             and not job["refs"]
             and not (job.get("target") or {}).get("whole")
             and not any(

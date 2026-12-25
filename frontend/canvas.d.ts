@@ -13,12 +13,16 @@ export type Location = Readonly<{
 }>;
 export type RangeTarget = Readonly<{ kind: 'range'; ref: DocumentRef; anchor: Exclude<Json, null> }>;
 export type DocumentTarget = Readonly<{ kind: 'document'; ref: DocumentRef }>;
-export type Target = RangeTarget | DocumentTarget;
+export type TimeBounds = Readonly<{startMs:number; endMs:number}>;
+export type TimeRange = TimeBounds & Readonly<{
+  kind:'timeRange'; ref:DocumentRef; opened:number; anchor:TimeBounds;
+}>;
+export type Target = RangeTarget | DocumentTarget | TimeRange;
 export type Selection = Content & Readonly<{
   ref: DocumentRef;
   location: Location;
   surroundings?: Readonly<{ before: string; after: string }>; // Displayed context only. Never a write grant.
-  range: RangeTarget | null; // Text can be quotable without an exact source mapping.
+  range: RangeTarget | TimeRange | null; // Text can be quotable without an exact source mapping.
 }>;
 export type Projection = Content & Readonly<{
   ref: DocumentRef;
@@ -28,7 +32,7 @@ export type Projection = Content & Readonly<{
 export type Capabilities = Readonly<{
   formats: readonly Format[];
   targets: readonly Target['kind'][];
-  saveModes: readonly ('save' | 'saveAs' | 'export')[];
+  saveModes: readonly ('save' | 'saveAs' | 'export' | 'sidecar')[];
 }>;
 
 /** One mounted view. Selection and location must be capturable before focus changes. */
@@ -36,7 +40,7 @@ export interface Canvas {
   readonly ref: DocumentRef;
   readonly capabilities: Capabilities;
   getSelection(): Selection | null;
-  onSelectionChange(listener: () => void): () => void;
+  onSelectionChange(listener: (selection?: Selection) => void): () => void;
   read(scope: Projection['scope'], format: Format, signal?: AbortSignal): Promise<Projection>;
   getLocation(): Location | null;
   reveal(location: Location, options?: { flash?: boolean }): boolean | Promise<boolean>;
@@ -47,7 +51,7 @@ export type AnswerQuote = Readonly<{
   ref: DocumentRef;
   answerId: string;
   excerpt: Content;
-  origin: RangeTarget | null;
+  origin: RangeTarget | TimeRange | null;
 }>;
 export type Context = Selection | Projection | AnswerQuote;
 export type ApprovalPolicy = 'outside' | 'always' | 'never';
@@ -60,9 +64,10 @@ export type Request = Readonly<{
   references: readonly ReadOnlyReference[]; // Explicit, one request only. Never write targets.
   instruction: string;
 }> & (
-  | { readonly mode: 'action'; readonly target: Target | null }
-  | { readonly mode: 'question'; readonly target: null }
-  | { readonly mode: 'revise'; readonly target: Target }
+  | { readonly mode: 'ask'; readonly target: null; readonly writeAccess?: 'view' }
+  | { readonly mode: 'act'; readonly target: null; readonly writeAccess: 'view' }
+  | { readonly mode: 'act'; readonly target: TimeRange; readonly writeAccess: 'view' | 'annotate' }
+  | { readonly mode: 'act'; readonly target: RangeTarget | DocumentTarget; readonly writeAccess: 'view' | 'annotate' | 'edit' }
   | { readonly mode: 'replace'; readonly target: RangeTarget; readonly replacement: Content }
 );
 
@@ -133,6 +138,35 @@ export type TextRange = RangeTarget & Readonly<{anchor: Bounds; opened: number}>
 export type MarkKind = 'highlight' | 'underline' | 'strike' | 'note';
 export type MarkColor = 'red' | 'yellow' | 'green' | 'blue' | 'pink' | 'purple' | 'orange';
 export type MarkStyle = Readonly<{kind: MarkKind; color: MarkColor; note: string}>;
+export type MediaNote = TimeBounds & Readonly<{
+  id:string; kind:'note'; note:string; color:MarkColor; orphaned:boolean;
+}>;
+/** Seconds for user commands. Store and compare integer milliseconds in snapshots. */
+export interface MediaActions {
+  readonly ref: DocumentRef;
+  discover(): readonly ('seek' | 'play' | 'pause' | 'note')[];
+  play(): Promise<void>;
+  pause(): void;
+  seek(seconds:number): void;
+  selectTime(startSeconds:number, endSeconds:number): TimeRange;
+  clearSelection(): void;
+  getSelection(): TimeRange | null;
+  playSelection(): Promise<void>;
+  getLocation(): Location | null;
+  makeVisible(location:Location): boolean;
+  read: Canvas['read'];
+  listAnnotations(): MediaNote[];
+  annotate(range:TimeRange, note:string, color?:MarkColor): Promise<unknown>;
+  updateAnnotation(id:string, patch:Partial<Pick<MediaNote,'color'|'note'>>, revision?:string): Promise<unknown>;
+  removeAnnotation(id:string, revision?:string): Promise<unknown>;
+}
+export interface MediaPlayerCanvas extends Canvas {
+  readonly actions: MediaActions;
+  stateForAgent(): Readonly<{positionMs:number; durationMs:number; paused:boolean}>;
+  dispose(): void;
+  sync(): void;
+}
+
 export type Annotation = Bounds & MarkStyle & Readonly<{
   id: string; quote: string; orphaned: boolean;
 }>;

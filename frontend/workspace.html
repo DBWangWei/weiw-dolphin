@@ -3,18 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>WeiW Reader · 文件工作台</title>
-  <style>{{STYLES}}</style>
+  <meta name="theme-color">
+  <link id="appIcon" rel="icon" type="image/png" sizes="256x256" href="data:image/png;base64,{{APP_ICON}}">
+  <title>dolphin · 文件工作台</title>
+  <style>{{THEME_CSS}}
+{{STYLES}}
+{{ABOUT_CSS}}</style>
+  <script>{{THEME_JS}}</script>
 </head>
 <body>
   <header class="mast">
-    <div class="brand">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6l13 4 13-4v18l-13 4-13-4zM16 10v18M7 2.5l9 3 9-3"/></svg>
-      <span>WeiW Reader</span>
-    </div>
+    {{BRAND}}
     <nav id="tabs" aria-label="已打开的文件"></nav>
+    {{THEME_PICKER}}
+    {{ABOUT_BUTTON}}
     <button id="openFile"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>打开文件</button>
   </header>
+  {{ABOUT_DIALOG}}
   <div id="workArea">
   <main>
     <section class="document" aria-label="当前文档">
@@ -36,7 +41,7 @@
       <div id="canvas"></div>
       <div class="empty" id="noFile" hidden>
         <div>打开第一份文档</div>
-        <p>Markdown、HTML、PDF 或纯文本</p>
+        <p>Markdown、HTML、PDF、纯文本、音频或视频</p>
         <button id="firstOpen" class="primary">选择文件</button>
       </div>
       <footer id="fileStatus"><span id="fileKind"></span><span id="saveNote"></span></footer>
@@ -49,7 +54,7 @@
         <button id="agentLog" aria-controls="agentLogDialog" aria-expanded="false" title="查看当前文件的请求、回复和工具记录">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4zM8 8h8m-8 4h8m-8 4h5"/></svg>日志
         </button>
-        <button id="agentSettings" aria-haspopup="dialog" title="当前文件的会话、工具和批注设置">
+        <button id="agentSettings" aria-haspopup="dialog" title="当前文件的会话、文件共享、联网、工具和批注设置">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>设置
         </button>
       </div>
@@ -61,11 +66,12 @@
           <option value="never">无需确认</option>
         </select>
       </div>
+      <div id="agentUsage" class="network-use" role="status" aria-label="当前文件的联网记录" hidden></div>
       <div id="chatScroll">
         <div id="welcome">
           <span aria-hidden="true">“</span>
           <h2>从一句话开始</h2>
-          <p>选中文字提问，点「动作」让 Codex 建议高亮、批注或隐藏，点「修订」提交改写。每次只写入一个文件。</p>
+          <p></p>
           <button data-example="概括这部分的核心观点，列出三条要点。">概括要点 <b>↗</b></button>
           <button data-example="请用一个具体例子解释这段话。">举例解释 <b>↗</b></button>
         </div>
@@ -80,7 +86,7 @@
         </div>
         <div class="context">
           <span id="scope"></span>
-          <label title="发送当前文件的完整正文，修订时以整篇为目标"><input type="checkbox" id="whole">全文</label>
+          <label title="允许本轮读取全文。Act 能否写入由下方权限决定。"><input type="checkbox" id="whole">全文</label>
           <details id="references">
             <summary>＋ 引用文件</summary>
             <div class="popover">
@@ -91,12 +97,16 @@
           </details>
         </div>
         <div class="compose-box">
-          <textarea id="query" aria-label="提问或修订指令" rows="3" placeholder="输入问题，或描述修改要求…"></textarea>
+          <textarea id="query" aria-label="问题或操作要求" rows="3" placeholder="输入问题，或描述想做的操作…"></textarea>
           <div class="actions">
+            <select id="actAccess" aria-label="Act 写入权限" title="当前画布的写入范围。共享文件夹另行授权，Ask 只读。">
+              <option value="view">仅显示</option>
+              <option value="annotate">可批注</option>
+              <option value="edit">可改正文</option>
+            </select>
             <button id="useAnswer" hidden>采用选段</button>
-            <button id="agentAction" title="让 Codex 建议批注、显示或编辑动作。可在设置中开启自动采用批注。">动作</button>
-            <button id="revMode" title="添加 Revise: 并提交">修订</button>
-            <button id="submitChat" class="primary">提问 <svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+            <button id="agentAction" title="根据本轮权限选择操作 · Ctrl / ⌘ + Enter">Act 执行</button>
+            <button id="submitChat" class="primary" title="只提问，不执行操作 · Enter">Ask 提问 <svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
           </div>
         </div>
         <div id="hint" class="muted"></div>
@@ -117,6 +127,9 @@
         <option value="request">只看提示词</option>
         <option value="model">请求与回复</option>
         <option value="tool">工具调用</option>
+        <option value="shared">共享文件</option>
+        <option value="web">网页搜索</option>
+        <option value="network">程序联网</option>
         <option value="error">异常与中断</option>
         <option value="state">执行状态</option>
       </select>
@@ -138,7 +151,7 @@
       </div>
       <code id="agentLogPath" hidden></code>
       <div id="agentLogError" class="error" role="alert" hidden></div>
-      <small>日志含提示词、正文和工具输出，均以明文保存。</small>
+      <small>日志以明文保存提示词、文件内容、联网参数和工具输出。</small>
     </footer>
   </section>
   </div>
@@ -153,17 +166,56 @@
       <small id="agentSessionState"></small>
       <button id="agentReset" aria-pressed="false">重置会话</button>
     </div>
+    <label class="agent-option"><input id="agentShared" type="checkbox" role="switch" aria-label="共享文件夹" aria-controls="agentSharedFolder">
+      <span>共享文件夹<small>Ask 可列出文件、读取 UTF-8 文本。Act 还可直接写入，即使未选中正文。每个文件最多 64 KiB。</small></span>
+    </label>
+    <div id="agentSharedFolder" hidden>
+      <code id="agentSharedPath" dir="ltr" tabindex="0" aria-label="共享路径"></code>
+      <div class="agent-folder-actions">
+        <button id="agentPickShared">选择文件夹…</button>
+        <button id="agentDefaultShared">恢复默认</button>
+        <button id="agentRevealShared">打开文件夹</button>
+        <button id="agentCopyShared">复制路径</button>
+      </div>
+      <small>默认使用系统临时目录下的专用文件夹。读取的内容可能发给模型。关闭共享后文件保留，系统可能清理临时目录。</small>
+    </div>
+    <label class="agent-option"><input id="agentWeb" type="checkbox" role="switch" aria-label="联网访问">
+      <span>联网访问<small>允许 Codex 搜索公开网页、打开链接。搜索词和网址会发往外部服务。沙箱程序的联网权限在下方单独设置。</small></span>
+    </label>
+    <div id="agentAccessWarnings" role="status" hidden>
+      <div id="agentCombinedWarning" hidden>同时开启共享和联网后，外部请求可能包含共享文件的信息。</div>
+      <div id="agentSessionWarning" hidden>更改访问权限或共享路径后将开始新会话，已有记录会保留。</div>
+    </div>
     <div class="agent-tools-title"><strong>沙箱工具</strong><small id="agentBackend"></small></div>
     <div class="agent-tools">
       <label class="agent-option"><input id="agentPython" type="checkbox" role="switch" aria-label="Python"><span>Python</span></label>
       <label class="agent-option"><input id="agentBash" type="checkbox" role="switch" aria-label="Bash"><span>Bash</span></label>
     </div>
-    <p class="agent-help">沙箱不联网，工具只处理临时副本，输出可能发给模型。点「动作」或勾选「全文」后，工具可读已保存的完整正文，其他情况仅提供授权片段。关闭页面不会把临时文件写回原件。</p>
+    <div class="agent-tools network-settings">
+      <label class="agent-option"><input id="agentPythonNetwork" type="checkbox" role="switch" aria-label="Python 使用 requests 联网" aria-describedby="agentNetworkHelp" disabled>
+        <span>requests 联网</span></label>
+      <label class="agent-option"><input id="agentBashNetwork" type="checkbox" role="switch" aria-label="Bash 使用 curl 联网" aria-describedby="agentNetworkHelp" disabled>
+        <span>curl 联网</span></label>
+    </div>
+    <p id="agentNetworkHelp" class="agent-help">先开启对应的编程工具，再单独授权联网。工作台仅代发面向公网的 HTTP(S) GET 和 HEAD 请求。curl 支持 -sS、-f、-L、-I 和 -o。</p>
+    <p class="agent-help">沙箱只处理临时副本。勾选「全文」才提供完整正文，其他情况仅提供选区或可见文字。输出可能发给模型。</p>
     <label class="agent-option"><input id="agentAuto" type="checkbox" role="switch" aria-label="自动采用批注">
-      <span>自动采用批注<small>直接保存「动作」生成的批注。正文修改仍遵循修订确认策略。</small></span>
+      <span>自动采用批注<small>直接保存 Act 生成的批注。正文修改仍遵循修订确认策略。</small></span>
     </label>
-    <div id="agentSettingsStatus" role="status" hidden></div>
-    <div class="actions"><button data-close>取消</button><button id="agentSave" class="primary">保存设置</button></div>
+    <p class="agent-help">操作、参数和工具输出保存在本机明文日志中。</p>
+    <footer>
+      <div id="agentSettingsStatus" role="status" hidden></div>
+      <div class="actions"><button data-close>取消</button><button id="agentSave" class="primary">保存设置</button></div>
+    </footer>
+  </dialog>
+  <dialog id="agentNetworkDialog" role="alertdialog" aria-labelledby="agentNetworkTitle" aria-describedby="agentNetworkRisk agentNetworkScope">
+    <h2 id="agentNetworkTitle"></h2>
+    <p id="agentNetworkRisk">程序可能将选区、文档或共享文件中的敏感信息放进网址并发给外部网站。HTTP 采用明文传输。请求参数与结果会写入本机日志。</p>
+    <p id="agentNetworkScope">仅允许访问公网的 HTTP(S) GET 和 HEAD 请求。保存设置后，对当前文件持续生效，直到关闭此权限。</p>
+    <div class="actions">
+      <button id="agentNetworkCancel" autofocus>取消</button>
+      <button id="agentNetworkConfirm">了解风险，允许联网</button>
+    </div>
   </dialog>
   <dialog id="historyDialog">
     <h2>版本历史</h2>

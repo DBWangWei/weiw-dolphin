@@ -1,6 +1,7 @@
 """Start the real server, then reopen it from a different working directory."""
 
 import http.client
+import json
 import os
 import shutil
 import socket
@@ -14,6 +15,7 @@ from unittest.mock import patch
 
 from document import ROOT
 from reader import default_data_dir, open_browser, parse_args
+from version import APP_VERSION
 
 
 class Startup(unittest.TestCase):
@@ -25,6 +27,15 @@ class Startup(unittest.TestCase):
         startfile.assert_called_once_with(link)
         startfile.side_effect = OSError("no default browser")
         self.assertFalse(open_browser(link))
+
+    def test_application_version(self):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "reader.py"), "--version"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.stdout.strip(), f"dolphin {APP_VERSION}")
 
     def test_demo_isolation(self):
         app = parse_args([])
@@ -144,6 +155,8 @@ class Startup(unittest.TestCase):
         self.assertIn(b"/start/" + entry, reopened.stdout)
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
         self.addCleanup(conn.close)
+        conn.request("GET", "/identity")
+        self.assertEqual(json.loads(conn.getresponse().read())["version"], APP_VERSION)
         if workspace:
             conn.request("GET", "/")
             denied = conn.getresponse()
@@ -162,6 +175,8 @@ class Startup(unittest.TestCase):
         body = conn.getresponse().read().decode()
         expected = "两块样品，先测哪一块？" if demo else "从一个选区开始"
         self.assertIn("工作台启动测试" if workspace else expected, body)
+        self.assertEqual(body.count('id="aboutDialog"'), 1)
+        self.assertIn(f"Version {APP_VERSION}", body)
         self.assertFalse(key.exists())
 
         if workspace:

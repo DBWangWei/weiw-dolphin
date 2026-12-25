@@ -233,7 +233,7 @@ class AgentRuntime(unittest.TestCase):
                 "from canvas import source, highlight\nimport re\nfor m in re.finditer('prime(?= number)',source): highlight(*m.span(), color='red')"
             ),
         ]
-        self.send("mark")
+        self.send("mark", whole=True)
         self.assertEqual(self.wait("mark")["added"], 1)
         events = self.events("mark")
         self.assertEqual(
@@ -252,7 +252,7 @@ class AgentRuntime(unittest.TestCase):
         self.ask.return_value = reply(
             "from canvas import highlight\nhighlight(2,7,'red')\nraise Exception('stop')"
         )
-        self.send("partial")
+        self.send("partial", whole=True)
         self.wait("partial", "error")
         self.assertEqual(len(self.doc()["annotations"]["items"]), 1)
 
@@ -271,7 +271,7 @@ class AgentRuntime(unittest.TestCase):
         self.ask.return_value = reply(
             "from canvas import highlight\nhighlight(18,23,'red')"
         )
-        self.send("mark")
+        self.send("mark", whole=True)
         self.wait("mark")
         self.request("edit", text="new")
         with self.assertRaises(ReaderError):
