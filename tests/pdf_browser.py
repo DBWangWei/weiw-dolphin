@@ -83,19 +83,30 @@ class PdfBrowserTests(WorkspaceBrowserCase):
           await canvasActions.highlight(r, "green");
         }""")
         sheet = p.locator('.pdf-page[data-page="1"] canvas')
-        mark = p.locator('.pdf-page .canvas-mark[data-color="green"]')
-        expect(mark).to_be_visible()
-        box = mark.bounding_box()
+
+        def green_box():
+            # ResizeObserver may replace the mark between a visibility check
+            # and bounding_box(). Sample visibility and geometry in one frame.
+            return p.wait_for_function(
+                """() => {
+                  const marks = document.querySelectorAll('.pdf-page .canvas-mark[data-color="green"]');
+                  if (marks.length !== 1 || getComputedStyle(marks[0]).visibility !== 'visible') return false;
+                  const rect = marks[0].getBoundingClientRect();
+                  return rect.width && rect.height && rect.toJSON();
+                }"""
+            ).json_value()
+
+        box = green_box()
         expect(sheet).to_have_css("mix-blend-mode", "multiply")
         p.click("#theme")
         p.click('[data-theme-id="dark"]')
         expect(sheet).not_to_have_css("filter", "none")
-        self.assertEqual(box, mark.bounding_box())
+        self.assertEqual(box, green_box())
         p.click("#theme")
         p.click('[data-theme-id="light"]')
         expect(sheet).to_have_css("mix-blend-mode", "normal")
         expect(sheet).to_have_css("filter", "none")
-        self.assertEqual(box, mark.bounding_box())
+        self.assertEqual(box, green_box())
         self.assertEqual(self.pdf.read_bytes(), self.original)
 
     def test_pdf_render_zoom_navigation_and_visible_context(self):
