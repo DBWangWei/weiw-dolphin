@@ -7,6 +7,7 @@ __pycache__/
 .coverage
 *.key
 *.sqlite*
+agent.log
 preferences.json*
 .env*
 private/

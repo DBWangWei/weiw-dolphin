@@ -299,6 +299,7 @@ class Workspace:
                     "pdf_canvas.js",
                     "canvas_actions.js",
                     "canvas_tools.js",
+                    "agent_log.js",
                     "agent_panel.js",
                     "workspace.js",
                 )

@@ -2,20 +2,20 @@
 
 在文档里选一句话，向右侧的 Codex 提问。你可以继续追问，挑一句回答替换原文，或直接让模型修订。正文每次写入都留有版本，可以恢复。
 
-[多文件工作台](#多文件工作台) · [Canvas 设计与路线图](DESIGN.md) · [快速启动](#快速启动) · [五页示例](#五页示例) · [全部操作案例](examples/README.md) · [打开自己的讲稿](#打开自己的讲稿) · [提示词与偏好](#调整提示词与偏好) · [架构说明](docs/architecture.md)
+[多文件工作台](#多文件工作台) · [查看并复制提示词](#助手设置与日志) · [DESIGN.md · 设计与路线图](DESIGN.md) · [快速启动](#快速启动) · [五页示例](#五页示例) · [全部操作案例](examples/README.md) · [打开自己的讲稿](#打开自己的讲稿) · [提示词与偏好](#调整提示词与偏好) · [架构说明](docs/architecture.md)
 
 [可离线切换的交互架构图](docs/architecture.html) — 下载这个 HTML 文件，用浏览器打开，即可切换「提问与追问」「AI 修订」「用回答替换」「重启工作台」四种场景，查看各自的数据流。无需启动工作台或连接网络。
 
 ## 多文件工作台
 
-在 [Canvas 功能分支](https://github.com/DBWangWei/weiw-reader/tree/feature/canvas-agent-api)中，可以同时打开 Markdown、HTML、TXT 和 PDF。右侧共用一栏对话，每次修订只写入一个文件。原有讲稿仍使用下方的[讲稿启动器](#快速启动)。
+主分支 `main` 已包含多文件工作台。可以同时打开 Markdown、HTML、TXT 和 PDF。右侧共用一栏对话，每次修订只写入一个文件。原有讲稿仍使用下方的[讲稿启动器](#快速启动)。
 
-1. [下载这个分支的 ZIP](https://github.com/DBWangWei/weiw-reader/archive/refs/heads/feature/canvas-agent-api.zip)，解压整个目录。按[快速启动](#快速启动)安装 Python，模型问答另需本机 Codex。
+1. [下载主分支 ZIP](https://github.com/DBWangWei/weiw-reader/archive/refs/heads/main.zip)，解压整个目录。按[快速启动](#快速启动)安装 Python，模型问答另需本机 Codex。
 2. macOS 双击 [open-workspace.command](open-workspace.command)，Windows 双击 [open-workspace.cmd](open-workspace.cmd)。点「打开文件」可多选，也可继续加文件。请保留终端窗口，用启动器自动打开的浏览器页面进入。首次连接需要一次性入口，直接输入端口地址可能无法登录。
 3. **接受修订会直接写回文件并保留恢复副本。** 首次练习可把 [brief.md](examples/workspace/brief.md) 和 [evidence.html](examples/workspace/evidence.html) 复制到同一临时目录再打开。选中简报里的「我们建议先测样品 B，因为模型对它的预测分歧更大。」，点「引用文件」勾选预测记录，问「请核对两组的均值和极差，这个建议有依据吗？」
 4. 选中回答的一句继续追问，或点「用完整回答替换原文」编辑后采用。也可重新选中原文，输入「用一句话说清理由，保留两组的数值」，点「修订」。默认只在本轮提供引用文件。开启持续会话后，旧引用可能仍在对话中，需要核对最新数据时请重新勾选。
 
-如果更新分支后启动器提示旧版本仍在运行，先保存草稿并处理待确认的修改，在原终端按 `Ctrl+C` 停止服务，再双击启动器。[查看启动和重连方法](docs/canvas.md#启动和重连)。
+如果更新后启动器提示旧版本仍在运行，先保存草稿并处理待确认的修改，在原终端按 `Ctrl+C` 停止服务，再双击启动器。[查看启动和重连方法](docs/canvas.md#启动和重连)。
 
 ![在 Markdown 简报中选中一句，引用 HTML 预测记录，再从回答选取片段追问](docs/assets/workspace.png)
 
@@ -42,7 +42,22 @@
 
 ### 助手设置与日志
 
-对话栏的 **日志** 显示当前文件的请求和结果。点某条消息旁的 **日志** 可只看这个任务，展开提示词、结构化回复、程序、输出、耗时和采用记录。记录保存在本机 SQLite，可能包含私人正文。这里只展示工作台实际收发的内容和 CLI 公开事件，不含模型内部推理或登录凭据。旧版聊天没有这些明细。
+1. 点对话栏的 **日志**。宽屏上，正文、对话和日志会并排显示。窄屏上，日志在下方。点 **独立窗口 ↗** 可以把它拖到另一块屏幕，继续在主窗口选文、输入和提交。需要移回来时点 **放回工作台**。
+2. 选 **只看提示词**，展开 **发送请求**，查看这一轮工作台送给 Codex CLI 的完整文本。点 **复制提示词** 可直接复制原文，保留换行，不加日志外壳。若浏览器拒绝访问剪贴板，按提示用 `⌘C` 或 `Ctrl+C` 复制已选中的全文。
+3. 想检查一条回答经历了哪些步骤，点该消息旁的 **日志**。工具调用可能触发多轮请求，每轮都可以单独复制。切回 **全部事件** 可检查模型回复、工具代码、输出、耗时和采用记录。
+
+![选中简报中的一句话，引用另一个文件提问，右侧展开本轮完整提示词，同时在对话栏准备追问](docs/assets/agent-log.png)
+
+*工作台实拍。示例数据和回答为模拟内容，提示词由工作台实际生成。*
+
+**手动查看日志文件**　点面板底部的 **本地日志 · agent.log** 展开完整路径，或点 **复制路径**。每个文件有一份独立的 UTF-8 文本日志。在编辑器里搜索 `[prompt]` 可找到各轮原文。默认路径如下，指定 `--data-dir` 时以所选目录为准。
+
+| 系统 | 日志文件 |
+| --- | --- |
+| macOS | `~/Library/Application Support/WeiW Reader Standalone/files/<文档标识>/agent.log` |
+| Windows | `%LOCALAPPDATA%\WeiW Reader Standalone\files\<文档标识>\agent.log` |
+
+**隐私与范围**　日志为本机明文，可能包含正文、引用文件、偏好和工具输出，分享前请检查。提示词是工作台本轮写入 Codex CLI 标准输入的文本。持续会话由 Codex 自行接续的历史、模型内部推理和登录凭据不会随提示词导出。工作台会从 SQLite 中已有的事件重建日志，单独清空文本文件不会删除历史。未记录过的旧请求无法补回。
 
 **设置** 按文件保存，四项默认关闭。
 
@@ -196,7 +211,7 @@ python3 reader.py "/path/to/讲稿.json"
 | Windows | `%LOCALAPPDATA%\WeiW Reader Standalone`（可粘贴到文件资源管理器地址栏） |
 | macOS | `~/Library/Application Support/WeiW Reader Standalone/` |
 
-五页示例使用其中的 `Demo/` 子目录。可用 `--data-dir` 指定独立目录。`preferences.json` 保存偏好与候选项，`prompts/` 保存个人模板，`documents/<文档标识>/` 保存 `history.sqlite3` 和正文副本 `latest.html`。多文件工作台把对话和确认策略存入 `workspace.sqlite3`，各文件的版本和写入前副本位于 `files/<文档标识>/history.sqlite3` 及 `backups/`。两台电脑不会自动同步历史或偏好。
+五页示例使用其中的 `Demo/` 子目录。可用 `--data-dir` 指定独立目录。`preferences.json` 保存偏好与候选项，`prompts/` 保存个人模板，`documents/<文档标识>/` 保存 `history.sqlite3` 和正文副本 `latest.html`。多文件工作台把对话、确认策略和交互日志存入 `workspace.sqlite3`。每个文件的 `files/<文档标识>/` 下有版本库 `history.sqlite3`、写入前副本目录 `backups/` 以及可直接阅读的 [agent.log](#助手设置与日志)。两台电脑不会自动同步历史或偏好。
 
 备份时请先关闭服务，保留源文件、旁边的 `*.weiw.json` 批注文件和整个数据目录。批注文件含明文引文和笔记。「导出全部记录」含私人聊天和旧版本，请谨慎分享。**本机 CLI 仍可能把内容发送到远端模型**，讲稿模式包含指令、选区、相关页、最近几轮对话、有效偏好和模板。文件工作台按[当前请求的范围](docs/canvas.md#模型能读到什么)提供内容。请勿把登录信息写入模板。
 

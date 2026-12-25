@@ -56,7 +56,9 @@
 - **Python 与 Bash**　[Codex 客户端](codex_client.py)从临时目录启动，禁用原生 shell、项目配置、插件、钩子和外部 MCP。只采纳受限的模型和登录选项。Codex 仍可能读取配置目录里的全局 `AGENTS.md`，工作台指示它忽略这些指令。需要分离配置时指定单独登录的 `CODEX_HOME`。模型用结构化字段 `tool={name,code}` 请求工具。[运行器](agent_runtime.py)核对本轮开关，交给[系统沙箱](sandbox_runner.py)，再把输出作为数据提供给模型。每次请求最多 5 次模型调用，每次最多 150 秒，最多执行 4 段程序。每段工具运行限时 10 秒，标准输出和错误各保留前 32 KiB。
 - **沙箱环境**　macOS 使用系统 Seatbelt 与 Xcode Command Line Tools 的 Python。仅允许读取必要运行库、解释器及本次私有目录中的文件，写入限临时目录。Bash 支持内建命令、循环和重定向。Windows 或 Linux 可在本机 Docker 的 Linux 容器环境预先运行 `docker pull python:3.12-slim-bookworm`，并在启动工作台前设置 `WEIW_READER_DOCKER=1`（PowerShell 用 `$env:WEIW_READER_DOCKER='1'`）。需要 x86_64 或 arm64 内核支持 Landlock，容器禁用网络和宿主目录挂载，根文件系统只读。环境不可用会关闭选项或报错，禁止退回普通终端。容器后端目前只有模拟测试。
 - **自动采用批注**　只对明确点击「动作」且正文和批注版本仍相符的请求生效。上一条本文件动作没有生成建议时，输入 `ok` 可看到「继续动作」按钮。工作台把被引用的请求和答复带入新一轮，生成的批注仍需确认。没有实际提案时，卡片标明未写入。修改设置、重开文件或换版后不自动接续这一简短确认。
-- **日志**　`GET /agent-log` 要求工作台 Cookie、页面令牌和已打开文件的 ID。可按任务过滤、翻页和查看实时事件。记录从排队、实际提示词、模型回复、用量、程序与输出到接受、放弃、异常和完成的信息。日志为本机明文，可能含源文本、偏好、参考资料与模型回复，分享前检查。模型内部推理、原始诊断流和鉴权凭据不在日志中。服务中断后，未完成的旧任务在下次打开时标为中断，不自动重放。
+- **[交互日志](frontend/agent_log.js)**　日志停靠在工作台旁，允许继续选文和提交。独立窗口复用同一面板和轮询，保留筛选、展开状态和滚动位置。主窗口关闭时日志窗口随之关闭。文件日志跟随当前标签页，消息旁打开的任务日志固定在原文件。`GET /agent-log` 校验工作台 Cookie、页面令牌和已打开文件的 ID，按序号向前翻页、向后增量读取。
+- **[提示词与工具轮次](agent_runtime.py)**　每次调用前先记一条 `request`，其中 `prompt` 就是本轮送入 Codex CLI 标准输入的原文。包括工作台组装的规则、选区、上下文和本轮已有的工具结果。「复制提示词」直接读取这个字段。CLI 启动参数、恢复线程时由 Codex 补入的旧上下文和模型内部推理均不属于该字段。
+- **[本地日志文件](agent_journal.py)**　`workspace.sqlite3` 的 `agent_events` 保存从排队、请求、模型回复、用量、程序与输出到采用、放弃、异常和完成的事件。SQLite 提交后按序追加到 `files/<文档标识>/agent.log`，打开文件时根据已有事件重新生成。写入文本失败会在面板中提示，下次记录时重试。服务中断后，未完成的旧任务在下次打开时标为中断，不自动重放。日志为本机明文，可能含正文、引用文件、偏好和工具输出，分享前请检查。[查看路径与操作示例](README.md#助手设置与日志)。
 
 ### 一次按词义筛选的批注
 
@@ -140,4 +142,4 @@ a.clearFocus()
 
 ## 验证入口
 
-[会话与写回](tests/test_agent_runtime.py) · [隔离工具](tests/test_sandbox_runner.py) · [日志窗口](tests/agent_panel_browser.py) · [批注存储](tests/test_annotations.py) · [正文操作](tests/test_canvas_edits.py) · [异步建议与审批](tests/test_actions.py) · [浏览器交互与 PDF 缩放](tests/actions_browser.py)。浏览器使用临时文件和模拟 Codex 回复，运行方式见[适配器文档](docs/canvas.md)。
+[会话与写回](tests/test_agent_runtime.py) · [隔离工具](tests/test_sandbox_runner.py) · [日志窗口](tests/agent_panel_browser.py) · [日志文件](tests/test_agent_log_file.py) · [批注存储](tests/test_annotations.py) · [正文操作](tests/test_canvas_edits.py) · [异步建议与审批](tests/test_actions.py) · [浏览器交互与 PDF 缩放](tests/actions_browser.py)。浏览器使用临时文件和模拟 Codex 回复，运行方式见[适配器文档](docs/canvas.md)。

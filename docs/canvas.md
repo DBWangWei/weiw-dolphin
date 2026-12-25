@@ -70,7 +70,7 @@ python3 reader.py --workspace examples/workspace/brief.md examples/workspace/evi
 
 ## 可运行的 Canvas 接口
 
-在本分支打开[五页示例](../examples/README.md)。下面的代码可在页面开发者工具里运行。打开控制台时浏览器可能收起选区，因此先订阅，再在正文中选文字。
+用讲稿启动器打开[五页示例](../examples/README.md)。下面的代码可在页面开发者工具里运行。打开控制台时浏览器可能收起选区，因此先订阅，再在正文中选文字。
 
 ```js
 const canvas = window.workshop.canvas
@@ -179,7 +179,7 @@ Markdown 写回 Markdown，TXT 和 PDF 写回文字。HTML 预览内局部替换
 
 ## 文件保存和恢复副本
 
-- 使用[默认数据目录](../README.md#数据与备份)或启动时指定的 `--data-dir`。`workspace.sqlite3` 保存对话、确认策略、文件助手设置、持续会话 ID、动作建议及交互日志。详见[会话与沙箱](../DESIGN.md#会话与沙箱)。每份文件使用规范路径生成稳定 ID，单独在 `files/<ID>/history.sqlite3` 记录各版本正文、改动范围和磁盘摘要。移动或重命名会建立新身份。
+- 使用[默认数据目录](../README.md#数据与备份)或启动时指定的 `--data-dir`。`workspace.sqlite3` 保存对话、确认策略、文件助手设置、持续会话 ID、动作建议及交互日志。每份文件还会生成可直接查阅的 [files/\<ID\>/agent.log](../README.md#助手设置与日志)。详见[会话与沙箱](../DESIGN.md#会话与沙箱)。每份文件使用规范路径生成稳定 ID，单独在 `files/<ID>/history.sqlite3` 记录各版本正文、改动范围和磁盘摘要。移动或重命名会建立新身份。
 - 保存前核对磁盘内容，将上个版本的原始字节存到 `files/<ID>/backups/`，再登记待写版本、用同目录临时文件替换目标、确认 SQLite 保存点。发现外部变化时停止覆盖。请先复制草稿，重启服务后再开文件。若写入时进程中断，重开会核对摘要，无法确认的待写正文会留在 `unsaved-*.txt`。
 - 可从「版本历史」选择旧版，恢复会创建新版本并自动保存。只支持普通文件，文本要求 UTF-8，保留原有 BOM 和换行习惯。手动源码保存上限为 200 万字符。符号链接、硬链接和只读目标不支持写入。
 - PDF 需安装[可选依赖](../requirements-pdf.txt)。首次写入生成同目录的 `名称.revised.pdf`，遇到同名文件自动换用 `名称.revised-2.pdf` 等。后续接受修订时更新这份副本。请从原始 PDF 重开以延续历史。仅处理文字层，抽取顺序可能受多栏布局影响。原件的图表和原版式仍可查看，重排稿不保留它们。暂不支持 OCR。
