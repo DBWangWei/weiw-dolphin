@@ -61,7 +61,7 @@ function createCanvasActions(host) {
     const loc = part ? {ref,anchor:part.start} : obj;
     if (!same(loc.ref) || !Number.isInteger(loc.anchor) || loc.anchor < 0 || loc.anchor > chars().length)
       throw new Error('定位信息与当前文档不符。');
-    if (part && view === 'preview' && !await canvas.canDisplay(part)) {
+    if (part && view === 'preview' && !await canvas.canDisplay(part, 'locate')) {
       current();
       // A source match can be a tag, URL or syntax with no rendered glyphs.
       host.activate(documentId, 'source');

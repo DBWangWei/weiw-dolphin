@@ -131,6 +131,87 @@ class PdfBrowserTests(WorkspaceBrowserCase):
         self.assertFalse(path.with_suffix(".revised.pdf").exists())
         self.model.assert_called_once()
 
+    def test_highlights_follow_pdf_word_spacing_at_fit_width_and_zoom(self):
+        import pymupdf
+
+        p = self.page
+        path = self.pdf.with_name("spacing.pdf")
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=520, height=720)
+            page.insert_text((36, 92), "Word spacing", fontname="helv")
+            stream = page.get_contents()[0]
+            # Change word spacing (Tw) only before the same word on each line.
+            # PDF.js can fit the width of the full line while misplacing a substring.
+            doc.update_stream(
+                stream,
+                doc.xref_stream(stream)
+                + b"""
+                BT /helv 16 Tf 36 570 Td
+                1.44 Tw (We met the new team at ) Tj 0 Tw (OpenAI, then reviewed the plan.) Tj
+                0 -30 Td
+                -1.44 Tw (We met the new team at ) Tj 0 Tw (OpenAI, then reviewed the plan.) Tj
+                ET""",
+            )
+            hits = page.search_for("OpenAI")
+            size = page.rect
+            self.assertEqual(len(hits), 2)
+            doc.save(path)
+
+        with patch("workspace.choose_files", return_value=[path]):
+            p.click("#openFile")
+            self.on_page(1, "OpenAI")
+        p.evaluate('canvasActions.highlightAll("OpenAI", "green")')
+        marks = p.locator('.pdf-page .canvas-mark[data-kind="highlight"]')
+        canvas = p.locator(".pdf-page canvas")
+        initial_width = canvas.bounding_box()["width"]
+        for zoom in (False, True):
+            if zoom:
+                p.click(".pdf-zoom-in")
+            expect(marks).to_have_count(2)
+            # Compare to PDF coordinates, independent of the browser's text layer.
+            sheet = canvas.bounding_box()
+            if zoom:
+                self.assertGreater(sheet["width"], initial_width)
+            sx, sy = size.width / sheet["width"], size.height / sheet["height"]
+            for i, hit in enumerate(hits):
+                with self.subTest(zoom=zoom, line=i):
+                    box = marks.nth(i).bounding_box()
+                    left = (box["x"] - sheet["x"]) * sx
+                    right = left + box["width"] * sx
+                    mid = (box["y"] - sheet["y"] + box["height"] / 2) * sy
+                    self.assertAlmostEqual(left, hit.x0, delta=1.5)
+                    self.assertAlmostEqual(right, hit.x1, delta=1.5)
+                    self.assertAlmostEqual(mid, (hit.y0 + hit.y1) / 2, delta=3)
+
+    def test_pdf_marks_on_reordered_page_do_not_authorize_selection_edits(self):
+        import pymupdf
+
+        p = self.page
+        path = self.pdf.with_name("out-of-order.pdf")
+        with pymupdf.open() as doc:
+            page = doc.new_page(width=480, height=960)
+            # The PDF paints its last line first. PDF.js follows drawing order,
+            # while the canonical text is sorted from top to bottom.
+            page.insert_text((44, 830), "A unique OpenAI example.", fontsize=17)
+            page.insert_text((44, 90), "Introduction", fontsize=17)
+            doc.save(path)
+        with patch("workspace.choose_files", return_value=[path]):
+            p.click("#openFile")
+            layer = self.on_page(1, "Introduction")
+        self.select("Introduction", layer)
+        expect(p.locator("#scope")).to_contain_text("只读选区")
+        p.fill("#query", "改写")
+        expect(p.locator("#revMode")).to_be_disabled()
+        p.evaluate('canvasActions.highlightAll("OpenAI", "green")')
+        p.evaluate('canvasActions.makeVisible("OpenAI")')
+        expect(p.locator("#previewView")).to_have_attribute("aria-pressed", "true")
+        mark = p.locator('.pdf-page .canvas-mark[data-color="green"]')
+        expect(mark).to_be_in_viewport()
+        focus = p.locator('.pdf-page .canvas-mark[data-kind="focus"]')
+        expect(focus).to_be_in_viewport()
+        self.assertEqual(mark.bounding_box(), focus.bounding_box())
+        self.model.assert_not_called()
+
     def test_original_comparison_is_read_only_and_revision_can_be_reopened(self):
         p = self.page
         p.click("#sourceView")
@@ -219,14 +300,22 @@ class PdfBrowserTests(WorkspaceBrowserCase):
                 url, headers={"X-Reader": self.w.token} if token else {}
             )
 
+        lines = fetch(pdf, "geometry/1").json()["lines"]
+        chars = [pdf["text"][box[0]] for line in lines for box in line]
+        self.assertIn("FRONTABC", "".join(chars))
+        self.assertEqual(fetch(pdf, "geometry/2", token=False).status, 403)
+        for suffix in ("geometry/3", "geometry/0", "geometry/-1", "geometry/1/2"):
+            self.assertEqual(fetch(pdf, suffix).status, 409)
         self.assertEqual(fetch(pdf).body(), self.original)
         self.assertEqual(fetch(pdf, token=False).status, 403)
         for invalid in (md, dict(pdf, version=42), dict(pdf, opened=2222)):
             self.assertEqual(fetch(invalid).status, 409)
+            self.assertEqual(fetch(invalid, "geometry/1").status, 409)
         self.assertEqual(fetch(pdf, "source.txt").status, 409)
         self.pdf.write_bytes(b"external")
         self.assertEqual(fetch(pdf).status, 409)
         self.assertEqual(fetch(pdf, "original").status, 409)
+        self.assertEqual(fetch(pdf, "geometry/1").status, 409)
 
     def test_pdf_without_text_still_renders(self):
         import pymupdf

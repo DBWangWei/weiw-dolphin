@@ -17,6 +17,7 @@ from canvas_edits import annotation_movement, plan_edit
 from document import asset, clean_text, packed
 from errors import ReaderError
 from file_store import StoredFile
+from pdf_reflow import page_geometry
 from preferences import Preferences, _now
 from templates import Templates
 from workspace_model import (
@@ -194,19 +195,30 @@ class Workspace:
                 return str(Path(*parts[-n:]))
         return str(doc.path)
 
-    def pdf_bytes(self, path):
+    def pdf_resource(self, path):
         match = re.fullmatch(
-            r"/pdf/([0-9a-f]{32})/([0-9]{1,16})/([0-9]{1,16})/(current|original)", path
+            r"/pdf/([0-9a-f]{32})/([0-9]{1,16})/([0-9]{1,16})/"
+            r"(current|original|geometry/([1-9][0-9]{0,7}))",
+            path,
         )
         if not match:
             raise ReaderError("无效的 PDF 地址。")
-        doc_id, opened, version, mode = match.groups()
+        doc_id, opened, version, mode, page = match.groups()
         with self.lock:
             doc = self.get(doc_id)
             if self.opened[doc_id] != int(opened):
                 raise ReaderError("文档已重新打开。")
             self.check_base(doc, int(version))
-            return doc.pdf_bytes(mode == "original")
+            if page is None:
+                return doc.pdf_bytes(mode == "original")
+            number = int(page)
+            if number > len(doc.pdf_spans):
+                raise ReaderError("无法定位该 PDF 页面。")
+            left, right = doc.pdf_spans[number - 1]
+            data = doc.pdf_bytes(False)
+            text = doc.text[left:right]
+        # Release the workspace lock while measuring this immutable snapshot.
+        return {"lines": page_geometry(data, number, text, left)}
 
     @staticmethod
     def _page_template():

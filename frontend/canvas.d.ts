@@ -138,7 +138,8 @@ export type Annotation = Bounds & MarkStyle & Readonly<{
   id: string; quote: string; orphaned: boolean;
 }>;
 export interface FileCanvas extends Canvas {
-  canDisplay(bounds: Bounds): boolean | Promise<boolean>;
+  /** Locating a mark only needs visual coordinates. Masking also needs a verified text range. */
+  canDisplay(bounds: Bounds, purpose?: 'locate' | 'mask'): boolean | Promise<boolean>;
   decorate(items: readonly Annotation[], hidden: readonly Bounds[], focus: Bounds | null): void;
 }
 /** Bound to a mount. A resolved edit means accepted for processing, possibly pending review. */

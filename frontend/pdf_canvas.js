@@ -8,6 +8,7 @@ function createPdfCanvas(root, doc, token, original, settings) {
   const spans = readOnly ? [] : doc.pdfSpans;
   const events = new AbortController();
   const { signal } = events;
+  const resource = '/pdf/' + doc.documentId + '/' + doc.opened + '/' + doc.version + '/';
   const pages = [];
   const rendered = new Set();
   const listeners = new Set();
@@ -158,7 +159,8 @@ function createPdfCanvas(root, doc, token, original, settings) {
     p.marks?.dispose();
     p.marks = null;
     p.el.replaceChildren();
-    p.pending = p.task = p.layer = p.glyphs = null;
+    p.pending = p.task = p.layer = p.measuring = p.boxes = null;
+    p.glyphs = undefined;
     p.page?.cleanup();
     p.page = null;
   }
@@ -192,6 +194,7 @@ function createPdfCanvas(root, doc, token, original, settings) {
   function pageRanges(p, {start, end}) {
     const ranges = [];
     const { glyphs } = p;
+    if (!glyphs) return ranges;
     let i = glyphs.findIndex(g => g.at >= start);
     while (i >= 0 && i < glyphs.length && glyphs[i].at < end) {
       const first = glyphs[i++];
@@ -204,14 +207,82 @@ function createPdfCanvas(root, doc, token, original, settings) {
     }
     return ranges;
   }
+  // TextLayer fits whole spans to the PDF line. Its browser font cannot
+  // reproduce per-glyph kerning, word spacing or justified lines. Measure
+  // only pages we mark or locate, reusing the normalized boxes across zoom.
+  const measurements = new Map();
+  function geometry(p) {
+    if (p.boxes) return Promise.resolve(p.boxes);
+    if (measurements.has(p)) return measurements.get(p);
+    const request = fetch(resource + 'geometry/' + p.number,
+      { signal, headers:{'X-Reader':token}, cache:'no-store' }).then(async response => {
+        if (!response.ok) throw new Error('PDF 坐标不可用');
+        const {lines} = await response.json();
+        const boxes = new Map();
+        for (const [line, row] of lines.entries()) {
+          for (const [at,x0,y0,x1,y1] of row) boxes.set(at,{line,x0,y0,x1,y1});
+        }
+        return boxes;
+      }).catch(() => {
+        // Retain the original verified DOM fallback for unavailable geometry.
+        measurements.delete(p);
+        return new Map();
+      });
+    if (measurements.size >= 6) measurements.delete(measurements.keys().next().value);
+    measurements.set(p,request);
+    return request;
+  }
+
+  // Keep one rectangle per physical line, using only the requested letters.
+  // Never transfer a match to another occurrence when a page is ambiguous.
+  function lineBoxes(p, boxes, {start, end}) {
+    const [a,b] = spans[p.number - 1];
+    const result = [];
+    let rect;
+    for (let at = Math.max(a,start); at < Math.min(b,end); at++) {
+      if (!compact(source[at])) continue;
+      const glyph = boxes.get(at);
+      if (!glyph) return null;
+      if (rect?.line !== glyph.line) {
+        rect = { ...glyph };
+        result.push(rect);
+      } else {
+        rect.x0 = Math.min(rect.x0,glyph.x0);
+        rect.y0 = Math.min(rect.y0,glyph.y0);
+        rect.x1 = Math.max(rect.x1,glyph.x1);
+        rect.y1 = Math.max(rect.y1,glyph.y1);
+      }
+    }
+    return result;
+  }
+  function displayRect({x0,y0,x1,y1}, page) {
+    return new DOMRect(page.left + x0 * page.width, page.top + y0 * page.height,
+      (x1-x0) * page.width, (y1-y0) * page.height);
+  }
+  function pageRects(p, item, origin) {
+    return lineBoxes(p,p.boxes,item)?.map(box => displayRect(box, origin));
+  }
   function decoratePage(p) {
-    if (!p.glyphs?.length) return;
+    if (readOnly || p.glyphs === undefined) return;
     const here = item => overlaps(p, item);
     const items = annotations.filter(here);
+    if (selected && here(selected)) items.push({...selected,kind:'quote'});
+    for (const item of locked) if (here(item)) items.push({...item,kind:'pending'});
     const masks = hidden.filter(here);
     const match = focus && here(focus) ? focus : null;
     if (!items.length && !masks.length && !match && !p.marks) return;
-    p.marks ??= createCanvasMarks(p.el, item => pageRanges(p, item));
+    if (!p.boxes) {
+      const layer = p.layer;
+      p.measuring ??= geometry(p).then(boxes => {
+        if (signal.aborted || p.layer !== layer) return;
+        p.boxes = boxes;
+        // Re-read the current marks, including removals while measuring.
+        decoratePage(p);
+      });
+      return p.measuring;
+    }
+    p.marks ??= createCanvasMarks(p.el, item => pageRanges(p, item),
+      (item, origin) => pageRects(p,item,origin));
     p.marks.decorate(items, masks, match);
   }
   function decorate(items = [], masks = [], match = null) {
@@ -221,13 +292,16 @@ function createPdfCanvas(root, doc, token, original, settings) {
     focus = match;
     for (const p of rendered) decoratePage(p);
   }
-  async function canDisplay({start, end}) {
+  async function canDisplay({start, end}, purpose = 'mask') {
     if (readOnly || !Number.isInteger(start) || !Number.isInteger(end) || start < 0 ||
         start >= end || end > source.length || !compact(source.slice(start, end).join(''))) return false;
     await ready;
     if (signal.aborted || !pages.length || spans.length !== pages.length) return false;
     const targets = pages.filter(p => overlaps(p, {start, end}));
     for (const p of targets) {
+      // Location can use a unique line even if the text layer's page order
+      // differs. Keep the stricter whole-page verification for masks and edits.
+      if (purpose === 'locate' && lineBoxes(p,await geometry(p),{start,end})?.length) continue;
       if (p.pending) await p.pending;
       if (signal.aborted) return false;
       if (p.pending) {
@@ -271,9 +345,8 @@ function createPdfCanvas(root, doc, token, original, settings) {
       await p.layer.render();
       if (active()) {
         p.glyphs = mapPage(p, layer);
-        decoratePage(p);
-        canvas.style.visibility = '';
-        paint();
+        await decoratePage(p);
+        if (active()) canvas.style.visibility = '';
       }
     })().catch(() => {
       if (!active()) return;
@@ -285,7 +358,7 @@ function createPdfCanvas(root, doc, token, original, settings) {
   }
 
   async function open() {
-    const url = '/pdf/' + doc.documentId + '/' + doc.opened + '/' + doc.version + (original ? '/original' : '/current');
+    const url = resource + (original ? 'original' : 'current');
     const assets = location.origin + '/pdfjs/';
     const [module, response] = await Promise.all([
       import(assets + 'pdf.min.mjs'),
@@ -324,7 +397,6 @@ function createPdfCanvas(root, doc, token, original, settings) {
         if (entry.isIntersecting) render(p);
         else evict(p);
       }
-      paint();
     }, {root:scroll, rootMargin:'400px 0px'});
     for (const p of pages) observer.observe(p.el);
   }
@@ -396,12 +468,22 @@ function createPdfCanvas(root, doc, token, original, settings) {
     go(number, same ? loc.fraction : 0);
     if (!same || !loc.fraction) {
       await render(p);
+      if (signal.aborted || !p.layer) return true;
+      let rect;
+      if (!same && !readOnly && spans[number - 1]) {
+        const boxes = await geometry(p);
+        if (signal.aborted || !p.layer) return true;
+        const box = boxes.get(loc.anchor);
+        if (box) rect = displayRect(box,p.el.getBoundingClientRect());
+      }
       const g = p.glyphs?.find(g => g.at >= loc.anchor);
-      if (g && !signal.aborted) {
+      if (!rect && g) {
         const glyph = document.createRange();
         glyph.setStart(g.node, g.offset);
         glyph.setEnd(g.node, g.offset + g.length);
-        const rect = glyph.getBoundingClientRect();
+        rect = glyph.getBoundingClientRect();
+      }
+      if (rect) {
         const view = scroll.getBoundingClientRect();
         if (rect.top < view.top || rect.bottom > view.bottom)
           scroll.scrollTop += rect.top - view.top - 32;
@@ -430,6 +512,9 @@ function createPdfCanvas(root, doc, token, original, settings) {
     } else {
       const showing = visible();
       await Promise.all(showing.map(render));
+      // A newly hidden range can still be waiting for its first geometry
+      // request even when this page finished rendering earlier.
+      await Promise.all(showing.map(p => p.measuring));
       const view = scroll.getBoundingClientRect();
       for (const p of showing) {
         if (!p.glyphs && hidden.some(item => overlaps(p, item))) continue;
@@ -450,26 +535,6 @@ function createPdfCanvas(root, doc, token, original, settings) {
     abort?.throwIfAborted();
     return {ref,scope,format,text,granularity:'block'};
   }
-  function paint() {
-    if (signal.aborted || !window.CSS?.highlights || !window.Highlight) return;
-    for (const [key, items] of Object.entries({'pdf-quote':selected ? [selected] : [], 'pdf-pending':locked})) {
-      const ranges = [];
-      for (const p of rendered) {
-        if (!p.glyphs?.length) continue;
-        for (const { start, end } of items) {
-          const first = p.glyphs.find(g => g.at >= start);
-          const last = p.glyphs.findLast(g => g.at < end);
-          if (!first || !last || last.at < first.at) continue;
-          const range = document.createRange();
-          range.setStart(first.node,first.offset);
-          range.setEnd(last.node,last.offset + last.length);
-          ranges.push(range);
-        }
-      }
-      if (ranges.length) CSS.highlights.set(key, new Highlight(...ranges));
-      else CSS.highlights.delete(key);
-    }
-  }
   function dispose() {
     events.abort();
     cancelAnimationFrame(frame);
@@ -477,8 +542,7 @@ function createPdfCanvas(root, doc, token, original, settings) {
     observer?.disconnect();
     for (const p of rendered) evict(p);
     listeners.clear();
-    CSS.highlights?.delete('pdf-quote');
-    CSS.highlights?.delete('pdf-pending');
+    measurements.clear();
     loading?.destroy().catch(() => {});
     host.remove();
   }
@@ -486,5 +550,9 @@ function createPdfCanvas(root, doc, token, original, settings) {
   const canvas = {ref, capabilities:{formats:['text','markdown'], targets:readOnly ? [] : ['range','document'],
     saveModes:readOnly ? [] : ['export']}, getSelection, getLocation, read, reveal, decorate, canDisplay,
     onSelectionChange(listener) { listeners.add(listener); return () => listeners.delete(listener); }};
-  return { ...canvas, dispose, highlight(range, busy) { selected = range; locked = busy; paint(); }};
+  return { ...canvas, dispose, highlight(range, busy) {
+    selected = range;
+    locked = busy;
+    for (const p of rendered) decoratePage(p);
+  }};
 }

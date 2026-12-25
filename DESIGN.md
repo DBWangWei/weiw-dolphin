@@ -62,7 +62,7 @@
 
 ### 可直接调用的接口
 
-[Canvas](frontend/canvas.d.ts) 负责读取选区、可见区域、全文与位置。[FileCanvas](frontend/canvas.d.ts) 增加 `canDisplay` 和 `decorate`，由[文本视图](frontend/text_canvas.js)和 [PDF 视图](frontend/pdf_canvas.js)分别把范围映射到网页文字或 PDF.js 的文字层。[CanvasActions](frontend/canvas_actions.js) 把这些视图能力和本机保存服务组合起来。可在文件工作台的浏览器控制台试用。
+[Canvas](frontend/canvas.d.ts) 负责读取选区、可见区域、全文与位置。[FileCanvas](frontend/canvas.d.ts) 增加 `canDisplay` 和 `decorate`，由[文本视图](frontend/text_canvas.js)和 [PDF 视图](frontend/pdf_canvas.js)分别把范围映射到网页文字和 PDF 页内坐标。[CanvasActions](frontend/canvas_actions.js) 把这些视图能力和本机保存服务组合起来。可在文件工作台的浏览器控制台试用。
 
 ```js
 // 打开示例 brief.md 的副本。这里不改正文。
@@ -92,7 +92,9 @@ a.clearFocus()
 | --- | --- | --- | --- |
 | `brief.md`、`memo.txt` | 可见文字标记，源码可精确选取 | 原文件 | `brief.md.weiw.json`、`memo.txt.weiw.json` |
 | `report.html` | 受限预览。标签、属性等在源码中定位 | 预览局部插入及替换转义为文本。源码与全文按原始 HTML 写入 | `report.html.weiw.json` |
-| `paper.pdf` | PDF.js 画页面，文字层映射到提取正文。要求字符顺序可核对 | 另存重排 PDF，原件不变。继续从原件打开 | `paper.pdf.weiw.json` |
+| `paper.pdf` | PDF.js 绘制页面，PyMuPDF 提供字符坐标。选区修订要求文字层与正文的字符顺序可核对 | 另存重排 PDF，原件不变。继续从原件打开 | `paper.pdf.weiw.json` |
+
+**PDF 批注定位**　两端对齐的英文行里，浏览器可能把整行排得一样宽，却把行中的单词画偏。工作台按需读取 PDF 的字符边界，按行合并选中字符的矩形，再根据页面旋转和显示尺寸绘制。缩放时复用相对坐标，已有批注无需迁移。整页文字顺序不同的情况下，只有在两份文字中都能唯一定位、且不与其他匹配重叠的完整行才能提供额外的绘制坐标。这样的定位只供显示，不授予修订权限。详见[坐标回归测试](tests/pdf_browser.py)。
 
 标记在阅读视图绘制。源码里选中标签或 Markdown 分隔符仍可加批注，无法画出时请从批注簿定位到源码。纯图像 PDF 和重排后的“原件对照”只读。重排暂不保留原版式、图表或扫描图像。
 

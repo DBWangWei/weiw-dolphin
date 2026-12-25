@@ -42,8 +42,8 @@
 }
 .pdf-page .textLayer ::selection { background:#058d8052; color:transparent }
 .pdf-page .textLayer br::selection { background:transparent }
-::highlight(pdf-quote) { background-color:#00a78d38; color:transparent }
-::highlight(pdf-pending) { background-color:#eda02752; color:transparent }
+.pdf-page .canvas-mark[data-kind="quote"] { background:#00a78d38 }
+.pdf-page .canvas-mark[data-kind="pending"] { background:#eda02752 }
 .pdf-editor { font:17px/1.95 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
   padding:clamp(20px,4vw,54px) max(calc((100% - 42em) / 2),24px) 15vh; background:white }
 @media (max-width:540px) {

@@ -563,7 +563,7 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, bytes):
             body = packed(body).encode()
         self.send_response(status)
-        viewer = hasattr(self.server.reader, "pdf_bytes") and (
+        viewer = hasattr(self.server.reader, "pdf_resource") and (
             self.path == "/" or self.path.startswith("/pdfjs/")
         )
         scripts = (
@@ -645,7 +645,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         if self.path.startswith("/start/") and self.enter():
             return
-        if hasattr(r, "pdf_bytes") and self.path.startswith("/pdfjs/"):
+        if hasattr(r, "pdf_resource") and self.path.startswith("/pdfjs/"):
             if not self.authorized():
                 return self.reply(403, {})
             name = self.path.removeprefix("/pdfjs/")
@@ -663,11 +663,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(
                 200, data, mime.get(Path(name).suffix, "application/octet-stream")
             )
-        if hasattr(r, "pdf_bytes") and self.path.startswith("/pdf/"):
+        if hasattr(r, "pdf_resource") and self.path.startswith("/pdf/"):
             if not self.authorized() or not self.has_token():
                 return self.reply(403, {})
             try:
-                return self.reply(200, r.pdf_bytes(self.path), "application/pdf")
+                resource = r.pdf_resource(self.path)
+                if isinstance(resource, bytes):
+                    return self.reply(200, resource, "application/pdf")
+                return self.reply(200, resource)
             except ReaderError as exc:
                 return self.reply(409, {"error": str(exc)})
         if self.path.startswith("/updates?since="):
@@ -684,7 +687,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/" and not self.path.startswith("/start/"):
             return self.reply(404, {})
         if not self.authorized():
-            if hasattr(r, "pdf_bytes"):
+            if hasattr(r, "pdf_resource"):
                 title = "文件工作台正在运行"
                 hint = (
                     "此窗口尚未连接。请重新运行 open-workspace.command（macOS）或 "

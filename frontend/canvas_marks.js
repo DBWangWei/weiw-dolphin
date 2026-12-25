@@ -2,7 +2,7 @@
 
 // Render above the original nodes. Splitting text nodes here would invalidate both
 // DOM selections and the PDF.js glyph map. Each supplied range spans one text node.
-function createCanvasMarks(host, rangesFor) {
+function createCanvasMarks(host, rangesFor, rectsFor = null) {
   const layer = document.createElement('div');
   layer.className = 'canvas-marks';
   layer.setAttribute('aria-hidden', 'true');
@@ -59,6 +59,22 @@ function createCanvasMarks(host, rangesFor) {
     return parts.join(' … ');
   }
 
+  // PDF glyph boxes can be more accurate than the transparent text layer.
+  // Still keep DOM ranges for masking the text returned by visible reads.
+  function rectangles(item, origin) {
+    const exact = rectsFor?.(item, origin);
+    if (exact && item.kind !== 'hidden') return exact;
+    const ranges = rangesFor(item);
+    if (item.kind === 'hidden') {
+      for (const range of ranges) {
+        const node = range.startContainer;
+        if (!masks.has(node)) masks.set(node, []);
+        masks.get(node).push({ start:range.startOffset, end:range.endOffset });
+      }
+    }
+    return exact ?? ranges.flatMap(range => Array.from(range.getClientRects()));
+  }
+
   function paint() {
     if (signal.aborted) return;
     dismiss();
@@ -74,28 +90,21 @@ function createCanvasMarks(host, rangesFor) {
     const fragment = document.createDocumentFragment();
     for (const item of entries) {
       let first = true;
-      for (const range of rangesFor(item)) {
-        if (item.kind === 'hidden') {
-          const node = range.startContainer;
-          if (!masks.has(node)) masks.set(node, []);
-          masks.get(node).push({ start:range.startOffset, end:range.endOffset });
-        }
-        for (const rect of range.getClientRects()) {
-          if (!rect.width || !rect.height) continue;
-          const el = document.createElement('div');
-          el.className = 'canvas-mark';
-          el.dataset.kind = item.kind;
-          if (item.color) el.dataset.color = item.color;
-          if (item.id) el.dataset.id = item.id;
-          if (first && item.note) el.classList.add('has-note');
-          first = false;
-          el.style.left = (rect.left - origin.left) + 'px';
-          el.style.top = (rect.top - origin.top) + 'px';
-          el.style.width = rect.width + 'px';
-          el.style.height = rect.height + 'px';
-          fragment.append(el);
-          if (item.note) notes.push({ el, note:item.note });
-        }
+      for (const rect of rectangles(item, origin)) {
+        if (!rect.width || !rect.height) continue;
+        const el = document.createElement('div');
+        el.className = 'canvas-mark';
+        el.dataset.kind = item.kind;
+        if (item.color) el.dataset.color = item.color;
+        if (item.id) el.dataset.id = item.id;
+        if (first && item.note) el.classList.add('has-note');
+        first = false;
+        el.style.left = (rect.left - origin.left) + 'px';
+        el.style.top = (rect.top - origin.top) + 'px';
+        el.style.width = rect.width + 'px';
+        el.style.height = rect.height + 'px';
+        fragment.append(el);
+        if (item.note) notes.push({ el, note:item.note });
       }
     }
     for (const cuts of masks.values()) cuts.sort((a, b) => a.start - b.start);
