@@ -1,11 +1,13 @@
 """Check local media leases and authenticated, seekable playback with synthetic bytes."""
 
 import http.client
+import os
 import secrets
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from errors import ReaderError
 from media_source import MEDIA_TYPES, MediaFile
@@ -58,6 +60,34 @@ class LocalMedia(unittest.TestCase):
         new = MediaFile(self.path, self.data)
         self.addCleanup(new.close)
         self.assertNotEqual(new.fingerprint, doc.fingerprint)
+
+    def test_path_and_handle_clocks_are_compared_separately(self):
+        # A Windows path lookup and a file handle can disagree on timestamps
+        # for an unchanged media file that has previously been overwritten.
+        fstat = os.fstat
+        offset = 100
+
+        def handle_stat(fd):
+            info = fstat(fd)
+            return Mock(
+                st_mode=info.st_mode,
+                st_nlink=info.st_nlink,
+                st_file_attributes=getattr(info, "st_file_attributes", 0),
+                st_dev=info.st_dev,
+                st_ino=info.st_ino,
+                st_size=info.st_size,
+                st_mtime_ns=info.st_mtime_ns,
+                st_ctime_ns=info.st_ctime_ns + offset,
+            )
+
+        with patch("media_source.os.fstat", side_effect=handle_stat):
+            doc = MediaFile(self.path, self.data)
+            self.addCleanup(doc.close)
+            with doc.open_stream() as stream:
+                self.assertEqual(stream.read(12), self.content[:12])
+            offset += 1
+            with self.assertRaises(ReaderError):
+                doc.open_stream()
 
     def test_reject_links_and_directories(self):
         folder = self.root / "fake.mov"

@@ -94,7 +94,9 @@ class MediaFile:
         self.pdf_spans = []
         try:
             path = Path(path).expanduser()
-            self._identity = _identity(path.lstat())
+            self._initial_stat = path.lstat()
+            self._identity = _identity(self._initial_stat)
+            self._stream_identity = None
             self.path = self.output = path.resolve(strict=True)
             self.name = self.path.name
             self.mime = MEDIA_TYPES.get(self.path.suffix.lower())
@@ -149,8 +151,19 @@ class MediaFile:
         try:
             stream = os.fdopen(os.open(self.path, flags), "rb")
             try:
-                if _identity(os.fstat(stream.fileno())) != self._identity:
+                # Path and handle timestamps need not agree on Windows. Match
+                # the file itself across APIs, then compare each clock only
+                # against earlier observations from the same API.
+                info = os.fstat(stream.fileno())
+                identity = _identity(info)
+                if (
+                    not os.path.samestat(self._initial_stat, info)
+                    or info.st_size != self._initial_stat.st_size
+                    or self._stream_identity not in (None, identity)
+                ):
                     raise ReaderError(_CHANGED)
+                self.assert_current()
+                self._stream_identity = identity
                 return stream
             except Exception:
                 stream.close()

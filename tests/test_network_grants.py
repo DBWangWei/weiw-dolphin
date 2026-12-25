@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import time
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -272,7 +273,7 @@ class GrantTests(unittest.TestCase):
                     dict(folder=str(legacy), path="summary.md", bytes=4, created=True)
                 ],
             )
-            with sqlite3.connect(self.w.log) as db:
+            with closing(sqlite3.connect(self.w.log)) as db, db:
                 db.execute(
                     "INSERT INTO messages VALUES (?,?,?)",
                     ("task", self.key, json.dumps(old)),
