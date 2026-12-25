@@ -17,7 +17,7 @@
 #findText[aria-expanded=true], #revealNext { color:var(--teal); background:var(--tint) }
 #searchBar { gap:6px; background:var(--soft) }
 #searchInput, #noteBody, #editBody { color:inherit; font:inherit; padding:8px; border:1px solid #c4d1d0; border-radius:7px; width:100%; resize:vertical; margin:12px 0 5px }
-#highlightAll::before { content:""; width:11px; height:11px; background:var(--swatch); border-radius:50% }
+#markMatches::before { content:""; width:11px; height:11px; background:var(--swatch); border-radius:50% }
 .batchInfo { display:block; margin:6px 0 }
 #searchInput { flex:1; padding:5px 9px; margin:0; min-width:110px; font-size:13px; max-width:400px }
 #markWarning { background:var(--warn); color:var(--amber); font-size:12px; padding:5px 16px }
@@ -40,3 +40,11 @@
   .compose-box .actions { gap:4px }
   .compose-box .actions button { padding-inline:6px }
 }
+
+.mark-preview { margin:.4rem 0; font-size:.88rem; overflow-wrap:anywhere; }
+.mark-preview[open] { max-height:15rem; overflow:auto; }
+.mark-preview summary { color:var(--teal); cursor:pointer; }
+.mark-preview button { color:var(--teal); padding:1px 5px; font-size:.9em; }
+.mark-preview p { margin:.5rem 0; }
+.mark-preview mark { color:#131b21; padding:1px 2px; border-radius:2px; }
+.no-action { display:block; color:var(--muted); }

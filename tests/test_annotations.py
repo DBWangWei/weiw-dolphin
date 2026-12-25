@@ -6,35 +6,30 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
-from annotations import MAX_ITEMS, AnnotationStore, mark_ranges
+from annotations import MAX_ITEMS, AnnotationStore, check_mark
 from errors import ReaderError
 from file_store import StoredFile
 
 
 class MatchTests(unittest.TestCase):
-    def test_pdf_layout_whitespace_and_case_but_never_between_pages(self):
-        a = "🧪 ABELIAN\n  group, abelian"
-        b = "group and abelian\u00a0group."
-        doc = SimpleNamespace(
-            format="pdf",
-            text=a + "\n\n" + b,
-            pdf_spans=[[0, len(a)], [len(a) + 2, len(a) + 2 + len(b)]],
+    def test_check_exact_quote_and_style(self):
+        source = "🧪 ABELIAN\n  group."
+        mark = dict(
+            start=2, end=16, quote=source[2:16], op="highlight", color="red", note=""
         )
-        ranges = mark_ranges(doc, "abelian group")
-        self.assertEqual(
-            [doc.text[i:j] for i, j in ranges],
-            ["ABELIAN\n  group", "abelian\u00a0group"],
-        )
-        self.assertEqual(mark_ranges(doc, "abelian group", exact=True), [])
-
-    def test_limit_counts_real_non_overlapping_matches(self):
-        doc = SimpleNamespace(format="markdown", text="x" * (MAX_ITEMS + 1))
-        with self.assertRaises(ReaderError):
-            mark_ranges(doc, "x")
-        self.assertEqual(len(mark_ranges(doc, "xx")), MAX_ITEMS // 2)
+        self.assertEqual(check_mark(mark, source)["kind"], "highlight")
+        for override in [
+            dict(start=1),
+            dict(quote="abelian group"),
+            dict(end=False),
+            dict(op="unknown"),
+            dict(note=None),
+            dict(color="invalid"),
+        ]:
+            with self.assertRaises(ReaderError):
+                check_mark(dict(mark, **override), source)
 
 
 class Annotations(unittest.TestCase):

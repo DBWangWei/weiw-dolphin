@@ -673,6 +673,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, resource)
             except ReaderError as exc:
                 return self.reply(409, {"error": str(exc)})
+        if hasattr(r, "agent_log") and self.path.startswith("/agent-log?"):
+            if not self.authorized() or not self.has_token():
+                return self.reply(403, {})
+            try:
+                return self.reply(200, r.agent_log(self.path.partition("?")[2]))
+            except (ValueError, ReaderError):
+                return self.reply(400, {"error": "请核对日志范围和打开的文件。"})
         if self.path.startswith("/updates?since="):
             # A new document on this port replaces the cookie in every tab.
             # Require the original page token before returning any document data.

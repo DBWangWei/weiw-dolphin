@@ -7,12 +7,16 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
-import codex_client
-from annotations import AnnotationStore, mark_ranges
+import agent_runtime
+import sandbox_runner
+from agent_journal import SWITCHES, AgentJournal
+from annotations import MAX_ITEMS, AnnotationStore, check_mark
 from canvas_edits import annotation_movement, plan_edit
 from document import asset, clean_text, packed
 from errors import ReaderError
@@ -21,7 +25,6 @@ from pdf_reflow import page_geometry
 from preferences import Preferences, _now
 from templates import Templates
 from workspace_model import (
-    BATCH_MARKS,
     MARKS,
     MAX_CONTEXT,
     capture,
@@ -122,6 +125,11 @@ class Workspace:
                 if row and row[0] in ("always", "outside", "never")
                 else "outside"
             )
+        self.journal = AgentJournal(self.log)
+        self.agents = {}
+        self.session_queues = {}
+        self.retries = {}
+        self.backend = sandbox_runner.backend()
         try:
             for path in paths:
                 self.open_file(path)
@@ -147,7 +155,12 @@ class Workspace:
         if any(doc.output in (d.path, d.output) for d in self.docs.values()):
             doc.close()
             raise ReaderError("输出文件已在工作台中打开，无法同时编辑。")
-        self.annotations[doc.doc_id] = AnnotationStore(doc)
+        try:
+            self.agents[doc.doc_id] = self.journal.open(doc.doc_id)
+            self.annotations[doc.doc_id] = AnnotationStore(doc)
+        except Exception:
+            doc.close()
+            raise
         self.docs[doc.doc_id] = doc
         self.opened[doc.doc_id] = self.serial + 1
         with closing(sqlite3.connect(self.log)) as db:
@@ -173,6 +186,48 @@ class Workspace:
         del self.docs[doc.doc_id]
         del self.opened[doc.doc_id]
         del self.annotations[doc.doc_id]
+        del self.agents[doc.doc_id]
+        self.retries.pop(doc.doc_id, None)
+
+    def agent_status(self, key):
+        cfg = self.agents[key]
+        busy = any(
+            j["documentId"] == key and j["status"] in ("queued", "running")
+            for j in self.jobs.values()
+        )
+        return dict(
+            {k: cfg[k] for k in SWITCHES},
+            revision=cfg["revision"],
+            connected=bool(cfg["id"]),
+            continueId=None
+            if busy
+            else self.retries.get(key, {}).get(self.docs[key].version),
+            busy=busy,
+            backend=self.backend,
+        )
+
+    def agent_log(self, query):
+        with self.lock:
+            return self.journal.read(query, self.docs)
+
+    def event(self, job, kind, data):
+        try:
+            self.journal.append(job["documentId"], job["id"], kind, data)
+        except sqlite3.Error:
+            with self.lock:
+                job["warning"] = "未能完整保存日志，请检查磁盘空间和权限。"
+        phase = {
+            "request": "等待模型",
+            "cli.thread": "已连接会话",
+            "cli.turn": "模型正在处理",
+            "tool": "正在沙箱执行",
+            "output": "正在核对输出",
+            "response": "正在核对回答",
+        }.get(kind)
+        if phase:
+            with self.lock:
+                job["phase"] = phase
+                self.serial += 1
 
     def get(self, doc_id):
         if not isinstance(doc_id, str) or doc_id not in self.docs:
@@ -244,6 +299,7 @@ class Workspace:
                     "pdf_canvas.js",
                     "canvas_actions.js",
                     "canvas_tools.js",
+                    "agent_panel.js",
                     "workspace.js",
                 )
             ),
@@ -276,6 +332,7 @@ class Workspace:
                     pdfRevised=d.pdf_revised,
                     history=d.history(),
                     annotations=self.annotations[d.doc_id].view(),
+                    agent=self.agent_status(d.doc_id),
                 )
                 for d in self.docs.values()
             ]
@@ -287,6 +344,10 @@ class Workspace:
 
             def public(item):
                 data = {k: v for k, v in item.items() if not k.startswith("_")}
+                if (data.get("suggestion") or {}).get("op") == "changes":
+                    data["suggestion"] = {
+                        k: data["suggestion"][k] for k in ("version", "count", "op")
+                    }
                 if item["id"] in reviewing:
                     data["reviewing"] = True
                 data["target"] = current_span(
@@ -349,11 +410,19 @@ class Workspace:
             if action == "template":
                 return self.templates.edit(raw)
             if (
-                action in ("close", "annotate", "canvasEdit", "adopt")
+                action in ("close", "annotate", "canvasEdit", "adopt", "agentSettings")
                 or "opened" in raw
             ):
                 doc = self.check_opened(raw)
-            if action == "close":
+            if action == "agentSettings":
+                key = doc.doc_id
+                if self.agent_status(key)["busy"]:
+                    raise ReaderError("请等本文件的任务完成后再更改助手设置。")
+                self.agents[key] = self.journal.configure(
+                    key, self.agents[key], raw, self.backend
+                )
+                self.retries.pop(key, None)
+            elif action == "close":
                 self.check_base(doc, raw.get("base"))
                 self.close_file(doc)
             elif action == "adopt":
@@ -365,17 +434,19 @@ class Workspace:
                     doc.format == "pdf" and not doc.text.strip()
                 ):
                     raise ReaderError("当前视图只读。")
-                if action == "annotate" and raw.get("op") == "addAll":
-                    ranges = mark_ranges(doc, raw.get("query"), exact=True)
-                    added = self.annotations[doc.doc_id].add_many(
-                        raw.get("revision"),
-                        ranges,
-                        raw.get("kind"),
-                        raw.get("color"),
-                        raw.get("note", ""),
+                if action == "annotate" and raw.get("op") == "add" and "marks" in raw:
+                    records = raw["marks"]
+                    if (
+                        not isinstance(records, list)
+                        or not 1 <= len(records) <= MAX_ITEMS
+                    ):
+                        raise ReaderError("请一次提交 1 到 2,000 条批注。")
+                    marks = [check_mark(record, doc.text) for record in records]
+                    added = self.annotations[doc.doc_id].add_marks(
+                        raw.get("revision"), marks
                     )
                     self.serial += 1
-                    return dict(self.view(), batch=dict(count=len(ranges), added=added))
+                    return dict(self.view(), batch=dict(count=len(marks), added=added))
                 if action == "annotate":
                     self.annotations[doc.doc_id].edit(raw)
                 else:
@@ -422,6 +493,7 @@ class Workspace:
                         raise ReaderError("预览中的原文已变化，请放弃后重新提交。")
                     self.write(job, doc, span, job["preview"]["after"])
                 else:
+                    self.event(job, "discarded", dict(action=action))
                     del self.jobs[job["id"]]
             elif action in ("send", "replace"):
                 self.submit(raw)
@@ -446,24 +518,25 @@ class Workspace:
             raise ReaderError("已经采用或正在核对这条建议。")
         suggestion = entry["suggestion"]
         op = suggestion["op"]
-        if op in BATCH_MARKS:
-            # Recompute the original proposal locally, ignoring any client-supplied
-            # query, offsets, color or file selection. Never rebase a global search.
+        if op in ("marks", "changes"):
             self.check_base(doc, suggestion["version"])
-            ranges = mark_ranges(doc, suggestion["query"])
-            if not ranges or len(ranges) != suggestion["count"]:
-                raise ReaderError("匹配结果已变化，请重新请求动作。")
-            entry["added"] = self.annotations[doc.doc_id].add_many(
-                raw.get("revision"),
-                ranges,
-                BATCH_MARKS[op],
-                suggestion["color"],
-                suggestion["text"],
-            )
-            self.record_adoption(key)
+            if op == "marks":
+                entry["added"] = self.annotations[doc.doc_id].add_marks(
+                    raw.get("revision"), suggestion["marks"]
+                )
+                self.record_adoption(key)
+            else:
+                if not (entry.get("target") or {}).get("whole"):
+                    raise ReaderError("未授权全文修订。")
+                edit = (
+                    dict(op="patches", changes=suggestion["changes"])
+                    if "changes" in suggestion
+                    else dict(op="replace", text=suggestion["text"])
+                )
+                self.canvas_edit(doc, dict(edit, whole=True, view="source"), origin=key)
             return
         target = current_span(entry["target"], doc.history())
-        if not target or bool(target.get("whole")) != (op == "replaceAll"):
+        if not target or target.get("whole"):
             raise ReaderError("原文已变化，请重新选取并请求动作。")
         a, b = target["start"], target["end"]
         if op in MARKS:
@@ -497,6 +570,13 @@ class Workspace:
     def record_adoption(self, key):
         entry = self.chat[key]
         entry["adopted"] = True
+        self.event(
+            entry,
+            "adopted",
+            dict(
+                added=entry.get("added"), version=self.docs[entry["documentId"]].version
+            ),
+        )
         try:
             with closing(sqlite3.connect(self.log)) as db, db:
                 db.execute(
@@ -515,7 +595,7 @@ class Workspace:
             "insertAfter": "后插",
             "delete": "删除",
             "move": "移动",
-            "replaceAll": "全部替换",
+            "patches": "多处替换",
         }
         scope, span, text = plan_edit(doc, raw)
         self.check_locks(doc, span)
@@ -533,7 +613,9 @@ class Workspace:
             time=_now(),
             quote=doc.text[span["start"] : min(span["start"] + 500, span["end"])],
             status="queued",
-            _policy=self.policy,
+            _policy="always"
+            if origin and self.chat[origin]["suggestion"]["op"] == "changes"
+            else self.policy,
             answer="已执行本地编辑。",
         )
         self.propose(job, doc, scope, span, text)
@@ -667,6 +749,38 @@ class Workspace:
             job["answer"] = edit["text"]
             self.propose(job, doc, *proposal)
             return
+        cfg = self.agents[doc.doc_id]
+        persistent = cfg["session"] and view != "original"
+        tools = tuple(t for t in ("python", "bash") if cfg[t] and view != "original")
+        if tools and not self.backend:
+            raise ReaderError("沙箱不可用，请检查隔离环境或关闭编程工具。")
+        whole = bool(target and target.get("whole"))
+        # A short acknowledgement can continue an unanswered action on this file.
+        # It never grants write permission, adopts a proposal or inherits a scope.
+        retry = None
+        if raw.get("continueId"):
+            previous = self.chat.get(self.agent_status(doc.doc_id)["continueId"])
+            if (
+                not previous
+                or raw["continueId"] != previous["id"]
+                or revision
+                or parent
+                or references
+                or view == "original"
+                or whole
+                or not re.fullmatch(
+                    r"(ok(?:ay)?|yes|好的?|可以|行|同意|确认|接受)[！!。.]?",
+                    instruction,
+                    re.I,
+                )
+            ):
+                raise ReaderError("上次动作或请求范围已变化，请核对后重新提交。")
+            retry = dict(
+                previousRequest=previous["instruction"],
+                previousReply=previous["answer"][:4500],
+            )
+            suggest = job["suggestAction"] = True
+            job["continued"] = previous["id"]
         prefs = Preferences(self.directory / "preferences.json", doc.doc_id)
         settings = prefs.state()
         template, _ = self.templates.capture(
@@ -677,68 +791,195 @@ class Workspace:
             target,
             quote,
             view,
-            instruction,
+            "用户回复「"
+            + instruction
+            + "」。请结合上次未执行的动作和答复提出可执行建议，沿用这次的权限范围。"
+            if retry
+            else instruction,
             references,
-            parent,
+            parent or retry,
             revision,
             template,
             settings,
             surroundings=surroundings,
             suggest=suggest,
+            tool_rules=agent_runtime.rules(tools, suggest, whole) if tools else "",
         )
+        job.update(
+            _auto=cfg["autoMarks"] and not retry,
+            _annotation_revision=self.annotations[doc.doc_id].revision,
+            phase="等待前一轮会话"
+            if persistent and doc.doc_id in self.session_queues
+            else "等待执行",
+        )
+        snapshot = SimpleNamespace(
+            text=doc.text, format=doc.format, version=doc.version
+        )
+        self.event(
+            job,
+            "queued",
+            dict(
+                instruction=instruction,
+                version=doc.version,
+                session=persistent,
+                tools=tools,
+                scope=raw.get("scope"),
+                action=suggest,
+                autoMarks=job["_auto"],
+            ),
+        )
+        self.retries.pop(doc.doc_id, None)
         self.jobs[jid] = job
-        self.pool.submit(self.worker, job, prompt, allowed, prefs, settings)
-
-    def suggest(self, job, doc, item):
-        suggestion = validate_action(item, job["target"])
-        job["suggestion"] = suggestion
-        if not suggestion or suggestion["op"] not in BATCH_MARKS:
-            return
-        self.check_base(doc, job["_base"])
-        query = suggestion["query"]
-        ranges = mark_ranges(doc, query)
-        # The model may only have seen one viewport. The local search is the
-        # sole source of counts and page numbers, even for full document prompts.
-        if not ranges:
-            job["suggestion"] = None
-            job["answer"] = f"当前文件中没有找到「{query}」，未添加批注。"
-            return
-        start, end = ranges[0]
-        suggestion.update(
-            version=doc.version, count=len(ranges), first=dict(start=start, end=end)
+        args = (
+            job,
+            prompt,
+            allowed,
+            prefs,
+            settings,
+            snapshot,
+            tools,
+            persistent,
+            whole,
         )
-        locations = ""
-        if doc.pdf_spans:
-            pages = []
-            i = 0
-            for number, (left, right) in enumerate(doc.pdf_spans, 1):
-                while i < len(ranges) and ranges[i][0] < left:
-                    i += 1
-                if i < len(ranges) and ranges[i][0] < right:
-                    pages.append(str(number))
-            if pages:
-                locations = "，位于第 " + "、".join(pages[:12]) + " 页"
-                if len(pages) > 12:
-                    locations += f"等 {len(pages)} 页"
-        area = "源码" if doc.format in ("html", "markdown") else "全文"
-        job["answer"] = f"本机在{area}中找到 {len(ranges)} 处「{query}」{locations}。"
+        if not persistent:
+            self.pool.submit(self.worker, *args)
+            return
+        queue = self.session_queues.setdefault(doc.doc_id, deque())
+        queue.append(args)
+        if len(queue) == 1:
+            self.pool.submit(self._drain, doc.doc_id)
 
-    def worker(self, job, prompt, allowed, prefs, settings):
-        revision = job["kind"] == "revision"
-        with self.lock:
-            job["status"] = "running"
-            self.serial += 1
-        try:
-            options = {"suggest": True} if job.get("suggestAction") else {}
-            result = codex_client.run_codex(
-                prompt, revision, settings["enabled"], **options
-            )
-            answer = clean_text(result["answer"], MAX_CONTEXT)
+    def _drain(self, key):
+        # A queue per thread avoids concurrent resumes and blocked pool workers.
+        while True:
             with self.lock:
-                doc = self.get(job["documentId"])
-                job["answer"] = answer
-                if job.get("suggestAction"):
-                    self.suggest(job, doc, result.get("canvasAction"))
+                queue = self.session_queues[key]
+                args = queue[0]
+            self.worker(*args)
+            with self.lock:
+                queue.popleft()
+                if not queue:
+                    del self.session_queues[key]
+                    return
+
+    def session_context(self, key):
+        counts = Counter(
+            f"{m['color']} {m['kind']}"
+            for m in self.annotations[key].view()["items"]
+            if not m["orphaned"]
+        )
+        latest = max(
+            (
+                m
+                for m in self.chat.values()
+                if m["documentId"] == key
+                and m.get("suggestAction")
+                and m["time"] >= self.agents[key].get("since", "")
+            ),
+            key=lambda item: item["time"],
+            default=None,
+        )
+        context = dict(currentVersion=self.docs[key].version, activeMarks=counts)
+        if latest:
+            suggestion = latest.get("suggestion") or {}
+            context["lastAction"] = dict(
+                op=suggestion.get("op"),
+                count=suggestion.get("count"),
+                adopted=bool(latest.get("adopted")),
+                added=latest.get("added"),
+            )
+        return context
+
+    def suggest(self, job, doc, item, program):
+        suggestion = program or validate_action(item, job["target"])
+        job["suggestion"] = suggestion
+        if not suggestion:
+            return
+        op = suggestion["op"]
+        if program:
+            self.check_base(doc, job["_base"])
+            suggestion["version"] = doc.version
+            if op == "changes":
+                return
+            marks = program["marks"]
+            first = marks[0]
+            suggestion["first"] = dict(start=first["start"], end=first["end"])
+        elif op in MARKS:
+            target = job["target"]
+            marks = [
+                dict(
+                    start=target["start"],
+                    end=target["end"],
+                    kind=op,
+                    color=suggestion["color"],
+                    note=suggestion["text"],
+                )
+            ]
+        else:
+            return
+        store = self.annotations[doc.doc_id]
+        if (
+            job["_auto"]
+            and doc.version == job["_base"]
+            and store.revision == job["_annotation_revision"]
+        ):
+            job["added"] = store.add_marks(store.revision, marks)
+            job["adopted"] = True
+            self.event(job, "adopted", dict(added=job["added"], automatic=True))
+            job["answer"] += (
+                f"\n工作台已核对 {len(marks)} 处，新增 {job['added']} 条批注。"
+            )
+
+    def worker(
+        self, job, prompt, allowed, prefs, settings, snapshot, tools, persistent, whole
+    ):
+        revision = job["kind"] == "revision"
+        key = job["documentId"]
+
+        def event(kind, data):
+            self.event(job, kind, data)
+
+        try:
+            with self.lock:
+                job["status"] = "running"
+                self.serial += 1
+                cfg = self.agents[key]
+                session = (
+                    ({"id": cfg["id"]} if cfg["id"] else {}) if persistent else None
+                )
+                if persistent:
+                    prompt = (
+                        "Current workspace facts override earlier turns. Apply only this turn's permissions.\n"
+                        + packed(self.session_context(key))
+                        + "\n\n"
+                        + prompt
+                    )
+            event("started", dict(version=snapshot.version))
+            suggest = job.get("suggestAction", False)
+            source = snapshot.text if suggest or whole else job["quote"]
+            result, program = agent_runtime.run_turn(
+                prompt,
+                revision,
+                settings["enabled"],
+                suggest,
+                tools,
+                session,
+                event,
+                snapshot,
+                source,
+                whole,
+            )
+            with self.lock:
+                if session and cfg["id"] != session["id"]:
+                    updated = dict(cfg, id=session["id"])
+                    self.journal.save(key, updated)
+                    self.agents[key] = updated
+                doc = self.get(key)
+                job["answer"] = clean_text(
+                    result["answer"], MAX_CONTEXT, empty=bool(program)
+                )
+                if suggest:
+                    self.suggest(job, doc, result.get("canvasAction"), program)
                 proposal = plan(doc, allowed, result, job["view"]) if revision else None
                 if proposal:
                     self.propose(job, doc, *proposal)
@@ -761,8 +1002,9 @@ class Workspace:
                     status="error",
                     error=str(exc)
                     if isinstance(exc, ReaderError)
-                    else "未能处理本次修改，请检查返回格式和文件权限。",
+                    else "未能处理本次请求，请核对返回格式和文件权限。",
                 )
+                event("error", dict(message=job["error"], type=type(exc).__name__))
                 self.serial += 1
 
     def propose(self, job, doc, scope, span, text):
@@ -783,6 +1025,7 @@ class Workspace:
                 _reserved=moved,
                 preview=dict(before=before, after=text, scope=scope),
             )
+            self.event(job, "preview", dict(scope=scope, origin=job.get("_origin")))
             self.jobs[job["id"]] = job
             return
         self.write(job, doc, moved, text)
@@ -818,5 +1061,30 @@ class Workspace:
         except sqlite3.Error:
             # The file has its own durable version. Never offer to apply it twice.
             entry["warning"] = "本条对话未能写入历史库，关闭工作台前请复制保存。"
+        if job["kind"] in ("question", "revision"):
+            self.event(
+                job,
+                "done",
+                dict(
+                    answer=job["answer"],
+                    version=job.get("version"),
+                    suggestion=job.get("suggestion"),
+                    adopted=bool(job.get("adopted")),
+                ),
+            )
+        key = job["documentId"]
+        self.retries.pop(key, None)
+        if (
+            job.get("suggestAction")
+            and not job.get("suggestion")
+            and not job.get("continued")
+            and not job["refs"]
+            and not (job.get("target") or {}).get("whole")
+            and not any(
+                m["documentId"] == key and m["time"] > job["time"]
+                for m in self.chat.values()
+            )
+        ):
+            self.retries[key] = {job["_base"]: job["id"]}
         self.chat[job["id"]] = entry
         self.jobs.pop(job["id"], None)

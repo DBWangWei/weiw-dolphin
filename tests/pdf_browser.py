@@ -98,18 +98,32 @@ class PdfBrowserTests(WorkspaceBrowserCase):
             expect(p.locator('.pdf-page[data-page="2"] .textLayer')).to_have_count(0)
 
         open_at_start()
-        self.model.return_value = dict(
-            answer="建议全文标记。",
-            canvasAction=dict(
-                op="highlightAll", query="abelian group", color="green", text=""
-            ),
+        start = extract_pdf(original).index("abelian group")
+        mark = dict(
+            kind="highlight",
+            start=start,
+            end=start + len("abelian group"),
+            color="green",
+            note="",
         )
-        p.check("#whole")
-        p.fill("#query", "自动把所有提到abelian group的地方用绿色highlight")
-        p.click("#agentAction")
-        expect(p.locator(".reply")).to_contain_text("第 2 页")
-        expect(p.locator(".suggestion")).to_contain_text("全文高亮 · 1 处 · 绿色")
+        with patch(
+            "agent_runtime.run_turn",
+            return_value=(
+                dict(answer="建议标记。"),
+                dict(op="marks", marks=[mark], count=1),
+            ),
+        ) as model:
+            p.fill("#query", "自动把所有提到abelian group的地方用绿色highlight")
+            p.click("#agentAction")
+            expect(p.locator(".suggestion")).to_contain_text("批注 · 1 处")
+            expect(p.locator(".mark-preview")).to_contain_text("第 2 页")
         expect(p.locator("#annotationList b")).to_have_text("0")
+        p.click(".mark-preview summary")
+        p.click(".mark-preview button")
+        expect(p.locator(".pdf-page-number")).to_have_value("2")
+        expect(p.locator("#annotationList b")).to_have_text("0")
+        p.click(".pdf-prev")
+        self.on_page(1, "Introduction")
         p.click(".adoptAction")
         expect(p.locator(".batchInfo")).to_have_text("新增 1 处批注")
         selector = '.pdf-page[data-page="2"] .canvas-mark[data-kind="highlight"][data-color="green"]'
@@ -129,7 +143,7 @@ class PdfBrowserTests(WorkspaceBrowserCase):
         expect(mark).to_be_in_viewport()
         self.assertEqual(path.read_bytes(), original)
         self.assertFalse(path.with_suffix(".revised.pdf").exists())
-        self.model.assert_called_once()
+        model.assert_called_once()
 
     def test_highlights_follow_pdf_word_spacing_at_fit_width_and_zoom(self):
         import pymupdf
@@ -160,7 +174,9 @@ class PdfBrowserTests(WorkspaceBrowserCase):
         with patch("workspace.choose_files", return_value=[path]):
             p.click("#openFile")
             self.on_page(1, "OpenAI")
-        p.evaluate('canvasActions.highlightAll("OpenAI", "green")')
+        p.evaluate(
+            'async () => {for (const r of canvasActions.find("OpenAI")) await canvasActions.highlight(r,"green");}'
+        )
         marks = p.locator('.pdf-page .canvas-mark[data-kind="highlight"]')
         canvas = p.locator(".pdf-page canvas")
         initial_width = canvas.bounding_box()["width"]
@@ -202,7 +218,9 @@ class PdfBrowserTests(WorkspaceBrowserCase):
         expect(p.locator("#scope")).to_contain_text("只读选区")
         p.fill("#query", "改写")
         expect(p.locator("#revMode")).to_be_disabled()
-        p.evaluate('canvasActions.highlightAll("OpenAI", "green")')
+        p.evaluate(
+            'async () => {for (const r of canvasActions.find("OpenAI")) await canvasActions.highlight(r,"green");}'
+        )
         p.evaluate('canvasActions.makeVisible("OpenAI")')
         expect(p.locator("#previewView")).to_have_attribute("aria-pressed", "true")
         mark = p.locator('.pdf-page .canvas-mark[data-color="green"]')

@@ -18,9 +18,9 @@
 
 | 用户想做什么 | 浏览器接口 | 作用范围与寿命 |
 | --- | --- | --- |
-| 修改正文 | `replace`、`insertBefore`、`insertAfter`、`delete`、`move`、`replaceAll` | 一份文件。接受后写磁盘、备份并生成正文版本 |
-| 留下阅读笔记 | `highlight`、`underline`、`strikeThrough`、`annotate`、`highlightAll`、`markAll`、`listAnnotations`、`updateAnnotation`、`removeAnnotation` | 同目录的独立批注文件。保存后重开自动加载，不生成正文版本 |
-| 控制显示 | `find`、`makeVisible`、`hide`、`show`、`revealNext`、`showAll`、`hiddenRanges`、`clearFocus` | 当前浏览器中该文件的当前版本。切换标签保留，刷新、关闭、正文换版后清空 |
+| 修改正文 | `replace`、`insertBefore`、`insertAfter`、`delete`、`move` | 一份文件。接受后写磁盘、备份并生成正文版本 |
+| 留下阅读笔记 | `highlight`、`underline`、`strikeThrough`、`annotate`、`listAnnotations`、`updateAnnotation`、`removeAnnotation` | 同目录的独立批注文件。保存后重开自动加载，不生成正文版本 |
+| 控制显示 | `find`、`makeVisible`、`hide`、`show`、`revealNext`、`hiddenRanges`、`clearFocus` | 当前浏览器中该文件的当前版本。切换标签保留，刷新、关闭、正文换版后清空 |
 
 普通提问、后台修订和动作建议是三个不同入口。所有工具栏操作都能在没有模型的情况下使用。原来的 JSON 讲稿工作台继续使用自己的批注和版本机制，本页新增的工具栏适用于多文件工作台。
 
@@ -30,9 +30,9 @@
 | --- | --- | --- |
 | 提问 | 这句结论有哪些前提？ | 只回答。继续追问或采用回答需要用户另行操作 |
 | 修订 | 用两句话重写，保留数字 | 按 `Revise:` 协议提交一个替换提案。可用范围为选区、允许的附近上下文或主动勾选的全文 |
-| 动作 | 用紫色下划线标记选区，批注“待复核” | 异步返回一条带参数的动作建议。点 **采用动作** 后才执行。即使确认设置是“无需确认”，这一步仍保留 |
+| 动作 | 用紫色下划线标记选区，批注“待复核” | 异步生成建议，默认点 **采用动作** 后才执行。可单独开启自动采用批注 |
 
-[动作模板](prompts/workspace_action.md)可在 **提示词 → 画布动作建议** 修改。请求只发送本轮授权的文字、偏好和可用动作名。模型看不到批注簿、隐藏列表、DOM 节点、写入路径或任意文件句柄。为批注而主动输入的文字会随指令发送。传给模型的正文可能包括原文中与批注重复的字句。
+[动作模板](prompts/workspace_action.md)可在 **提示词 → 画布动作建议** 修改。当前请求包含本轮授权的文字、偏好和可用动作名。开启持续会话会保留曾提供的上下文。工作台还提供有效批注的颜色与类型统计、上次建议的采用状态。模型不能指定宿主机路径。
 
 模型返回的示例如下。
 
@@ -43,22 +43,43 @@
 }
 ```
 
-1. [模型协议](workspace_model.py)按请求构造允许列表。可建议 `find`、`makeVisible`、`showAll`、`revealNext`、下方的按短语批注，或返回 `none`。精确选区另外允许 `highlight`、`underline`、`strike`、`note`、`hide`、`show`、`replace`、`insertBefore`、`insertAfter` 和 `delete`。勾选全文后可建议 `replaceAll`。移动目前由用户在源码中指定目标。
-2. [本机服务](workspace.py)校验动作名、参数和原始范围。只接受四个字符串字段。单处操作的坐标来自提交时保存的选区。用户此时可以选别处、切换文件、继续提问。对原文的非重叠修改可以换算偏移，遇到重叠或无法验证的版本就拒绝执行。
+1. [模型协议](workspace_model.py)按请求构造允许列表。可建议 `find`、`makeVisible`、`revealNext` 或返回 `none`。精确选区另外允许 `highlight`、`underline`、`strike`、`note`、`hide`、`show`、`replace`、`insertBefore`、`insertAfter` 和 `delete`。移动由用户在源码中指定目标。
+2. [本机服务](workspace.py)校验动作名、参数和原始范围。直接建议只接受四个字符串字段。单处操作的坐标来自提交时保存的选区。用户此时可以选别处、切换文件、继续提问。对原文的非重叠修改可以换算偏移，遇到重叠或无法验证的版本就拒绝执行。
 3. [界面](frontend/canvas_tools.js)在回答下显示操作、颜色和内容。采用写入建议时，服务从已记录的建议中重新取得参数，检查文件、打开编号和正文版本。批注另查批注版本。已采用的写入建议在重开后禁用。处于核对阶段的建议，放弃后可以重新采用。定位和显示动作可以重复执行。
 4. 服务端检查正文锁和确认策略。默认选区内自动写入，移动、全部替换和整篇改写需确认。可改为每次确认或无需确认。无论策略如何，其他引用文件都只读。批注与显示操作不占用正文写锁。
 
-### 为什么“把所有 abelian group 用绿色高亮”不需要先选字
+### 会话与沙箱
 
-过去 `highlight` 只能接收一段已选原文。勾选「全文」会扩大模型可读的上下文，仍然没有办法表示“对每处匹配分别做标记”。现在模型只需提出一条按短语执行的建议。
+文件工作台有四个独立开关，默认关闭。[会话设置和交互日志](agent_journal.py)按文档 ID 保存在 `workspace.sqlite3`。文件工作台的共享对话栏展示所有已打开文件，每份文件有自己的 Codex 线程。只有明确勾选的其他文件才作为新引用，既有引用在持续会话中可能继续可见。
 
-```json
-{"canvasAction":{"op":"highlightAll","query":"abelian group","color":"green","text":""},"answer":"建议用绿色高亮这个术语。"}
+- **持续会话**　首次调用保存 CLI 返回的线程 ID，以后用 `codex exec resume <UUID>` 接续。关闭时使用 `--ephemeral`。同一线程排队，其他文件仍可并行。工作台将有效批注统计和最近动作的实际采用状态传入后续请求。重置后不再传入上轮动作，文件已有的标记仍可统计。CLI 的跨项目全局记忆保持关闭。重置不删除历史、日志或 Codex 已保存的会话。原件对照始终独立且不用工具。
+- **Python 与 Bash**　[Codex 客户端](codex_client.py)从临时目录启动，禁用原生 shell、项目配置、插件、钩子和外部 MCP。只采纳受限的模型和登录选项。Codex 仍可能读取配置目录里的全局 `AGENTS.md`，工作台指示它忽略这些指令。需要分离配置时指定单独登录的 `CODEX_HOME`。模型用结构化字段 `tool={name,code}` 请求工具。[运行器](agent_runtime.py)核对本轮开关，交给[系统沙箱](sandbox_runner.py)，再把输出作为数据提供给模型。每次请求最多 5 次模型调用，每次最多 150 秒，最多执行 4 段程序。每段工具运行限时 10 秒，标准输出和错误各保留前 32 KiB。
+- **沙箱环境**　macOS 使用系统 Seatbelt 与 Xcode Command Line Tools 的 Python。仅允许读取必要运行库、解释器及本次私有目录中的文件，写入限临时目录。Bash 支持内建命令、循环和重定向。Windows 或 Linux 可在本机 Docker 的 Linux 容器环境预先运行 `docker pull python:3.12-slim-bookworm`，并在启动工作台前设置 `WEIW_READER_DOCKER=1`（PowerShell 用 `$env:WEIW_READER_DOCKER='1'`）。需要 x86_64 或 arm64 内核支持 Landlock，容器禁用网络和宿主目录挂载，根文件系统只读。环境不可用会关闭选项或报错，禁止退回普通终端。容器后端目前只有模拟测试。
+- **自动采用批注**　只对明确点击「动作」且正文和批注版本仍相符的请求生效。上一条本文件动作没有生成建议时，输入 `ok` 可看到「继续动作」按钮。工作台把被引用的请求和答复带入新一轮，生成的批注仍需确认。没有实际提案时，卡片标明未写入。修改设置、重开文件或换版后不自动接续这一简短确认。
+- **日志**　`GET /agent-log` 要求工作台 Cookie、页面令牌和已打开文件的 ID。可按任务过滤、翻页和查看实时事件。记录从排队、实际提示词、模型回复、用量、程序与输出到接受、放弃、异常和完成的信息。日志为本机明文，可能含源文本、偏好、参考资料与模型回复，分享前检查。模型内部推理、原始诊断流和鉴权凭据不在日志中。服务中断后，未完成的旧任务在下次打开时标为中断，不自动重放。
+
+### 一次按词义筛选的批注
+
+使用 [primes.md](examples/workspace/primes.md) 测试。开启 Python，点「动作」要求用红色高亮表示质数的 prime。第一次程序可以搜索并打印各候选的邻近词，模型看过后再生成类似下面的代码。索引只适用于这个示例。
+
+```python
+import re
+from canvas import source, highlight
+
+hits = list(re.finditer(r"\bprimes?\b", source, re.I))
+assert len(hits) == 5
+for i in (1, 2, 4):
+    highlight(*hits[i].span(), color="red")
 ```
 
-- **查找由本机执行。** `highlightAll`、`underlineAll`、`strikeAll` 和 `noteAll` 共用查询规则。最后一种必须提供笔记。工作台只在发起请求的文件中查找，引用文件不参与。用户只给出当前视窗时，模型仍可建议这个动作。只有点 **采用动作** 才会保存。
-- **范围可以核对。** 按字面找不重叠的子串，忽略大小写。英文复数里的同一短语也会命中。Markdown 和 HTML 使用源码，包含链接和标签。PDF 根据已核对的页边界逐页查找，允许词间的空格变成换行或多个空白。缺少页码映射时按提取文本匹配，保留原始空白。不会自动扩展同义词或做 OCR。
-- **数量由工作台计算。** 聊天卡片显示匹配数和可确认的页码。零处时没有采用按钮。收到回复和采用时都检查发起时的正文版本，采用时再查一遍。正文已变化就要求重新请求。相同位置、样式、颜色和笔记的有效标记会被跳过。新标记一次写入同一个批注文件，超过容量时整批取消。批注簿仍支持逐条修改和删除。
+这里没有向模型或 Canvas API 提供 `highlightAll`、`replaceAll` 一类命令。模型自行决定循环与条件。Python 可逐处调用 `highlight`、`underline`、`strike`、`note` 和 `replace`。位置使用 Unicode 码点，左闭右开。每次调用把范围与原文写入临时 `actions.jsonl`。首次产生操作后停止工具循环。服务检查程序退出码、文件版本、逐条范围和引文、上限与冲突。相同批注去重，一次写入。无效或部分失败的程序不会写回。程序可错判词义，建议在卡片中逐条核对上下文和页码。
+
+### 关掉网页，改动会去哪儿
+
+1. 提交时冻结已保存版本。普通问答和局部修订只向工具提供选区或授权摘录。「动作」和明确勾选的全文请求将本文件的完整源码放进临时 `source.txt`，PDF 使用当前提取正文，含已接受的修订。HTML 可能含标签和隐藏文字。工具输出可能发给模型。沙箱不会取得用户文档的路径或可写句柄。
+2. 同一任务的多次调用可共享临时文件，任务结束即清理。只在「全文」加「动作」下允许 `replace` 或单独修改 `source.txt` 生成正文提案。不能混合正文与批注，或同时提交改过的文件与操作列表。工作台保留可复核的结果，不同步任意临时文件。
+3. 浏览器关闭后，仍在运行的本机服务继续处理任务。编程产生的正文建议保存进 SQLite，重新打开即可采用并预览差异。即便普通修订设成无需确认，程序修改的正文也须人工确认。确认才写回，沿用正文版本、恢复副本和 PDF 另存规则。若退出服务时正在预览，重开后从建议重新点「采用动作」。未保存的手工草稿和未完成的计算无法从临时文件恢复。
+4. 自动采用的批注直接保存到同目录的 `.weiw.json`。其他批注等用户点「采用动作」。原 PDF 字节不变。
 
 ### 可直接调用的接口
 
@@ -83,8 +104,8 @@ a.clearFocus()
 - `find(text)` 在**原始正文**按大小写精确匹配，返回不重叠的全部范围。`makeVisible(text | range | location)` 滚动到文字的第一处、特定范围或指定位置，解除重叠遮盖。无法显示的源码命中会切换到源码视图。查找栏可前后跳转。
 - `hide(range)` 只接受能在阅读视图准确绘出的范围。重复或重叠遮盖会拒绝。遮盖保留排版，`show(range)` 解除与之交叠的整块遮盖，`revealNext()` 按添加顺序逐一显示。`read('visible', 'text')` 略过遮盖文字。**这项功能用于演示，不能保密或脱敏。** 剪贴板、源码、完整文档、显式选区、附近上下文和引用文件仍可能包含被遮住的内容。
 - 标记方法接收 `(range, color?, note?)`，文字批注使用 `annotate(range, note, color?)`。颜色可选 `yellow`、`green`、`blue`、`pink`、`purple`、`orange`。鼠标移到标记可读笔记。**批注簿**支持定位、改样式、改文字和删除。批注文字按纯文本显示。
-- 查找栏的 **全部高亮** 和 `await a.highlightAll("ABC", "green")` 均按 `find` 的大小写和空白精确匹配。通用接口为 `await a.markAll(query, kind, color, note)`，`kind` 可选 `highlight`、`underline`、`strike` 或 `note`。两个方法都返回 `{count, added}`，分别为命中数和新增批注数。
-- `replace(range, text)`、`insertBefore(range, text)`、`insertAfter(range, text)` 和 `delete(range)` 作用于选区。源码视图可用 `move(range, destination)`，位置按移动前的正文计算。界面要求目标文字唯一，移动到它前面。`replace('document', text)` 和 `replaceAll(query, text)` 明确授权处理本文件全文。返回的 Promise 完成表示请求已受理，仍可能等待核对。
+- 查找栏的 **全部高亮** 按 `find` 的大小写和空白精确匹配。浏览器控制台可以写 `for (const r of a.find("ABC")) await a.highlight(r, "green")`。工具栏将明确的单处范围放在一次请求中核对与保存。
+- `replace(range, text)`、`insertBefore(range, text)`、`insertAfter(range, text)` 和 `delete(range)` 作用于选区。源码视图可用 `move(range, destination)`，位置按移动前的正文计算。界面要求目标文字唯一，移动到它前面。`replace('document', text)` 明确授权处理本文件全文。返回的 Promise 完成表示请求已受理，仍可能等待核对。
 
 ### 保存与恢复
 
@@ -119,4 +140,4 @@ a.clearFocus()
 
 ## 验证入口
 
-[批注存储](tests/test_annotations.py) · [正文操作](tests/test_canvas_edits.py) · [异步建议与审批](tests/test_actions.py) · [浏览器交互与 PDF 缩放](tests/actions_browser.py)。浏览器使用临时文件和模拟 Codex 回复，运行方式见[适配器文档](docs/canvas.md)。
+[会话与写回](tests/test_agent_runtime.py) · [隔离工具](tests/test_sandbox_runner.py) · [日志窗口](tests/agent_panel_browser.py) · [批注存储](tests/test_annotations.py) · [正文操作](tests/test_canvas_edits.py) · [异步建议与审批](tests/test_actions.py) · [浏览器交互与 PDF 缩放](tests/actions_browser.py)。浏览器使用临时文件和模拟 Codex 回复，运行方式见[适配器文档](docs/canvas.md)。

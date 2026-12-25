@@ -45,6 +45,15 @@
         <svg viewBox="0 0 24 24"><path d="M20 11V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12l4-3h4M7 8h9m-9 3h5m2 9 1-3 6-6 2 2-6 6z"/></svg>
         <strong>共享对话</strong><small id="connection">Codex</small>
         <a href="/prompts" rel="noopener" target="_blank">提示词 ↗</a>
+        <button id="agentLog" aria-haspopup="dialog" title="查看当前文件的请求、回复和工具记录">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h16v18H4zM8 8h8m-8 4h8m-8 4h5"/></svg>日志
+        </button>
+        <button id="agentSettings" aria-haspopup="dialog" title="当前文件的会话、工具和批注设置">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m5 0h9M3 17h9m5 0h4"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg>设置
+        </button>
+      </div>
+      <div class="bar agent-bar">
+        <small id="agentSummary"></small>
         <select id="policy" aria-label="修订确认策略" title="控制 AI 修订与工具编辑确认，保留冲突检查和备份">
           <option value="outside">超出选区确认</option>
           <option value="always">每次修订确认</option>
@@ -84,7 +93,7 @@
           <textarea id="query" aria-label="提问或修订指令" rows="3" placeholder="输入问题，或描述修改要求…"></textarea>
           <div class="actions">
             <button id="useAnswer" hidden>采用选段</button>
-            <button id="agentAction" title="让 Codex 建议一个批注、显示或编辑动作，采用后生效">动作</button>
+            <button id="agentAction" title="让 Codex 建议批注、显示或编辑动作。可在设置中开启自动采用批注。">动作</button>
             <button id="revMode" title="添加 Revise: 并提交">修订</button>
             <button id="submitChat" class="primary">提问 <svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
           </div>
@@ -94,6 +103,56 @@
     </aside>
   </main>
   {{DIALOGS}}
+  <dialog id="agentSettingsDialog" aria-labelledby="agentSettingsTitle">
+    <h2 id="agentSettingsTitle">助手设置</h2>
+    <p id="agentSettingsName"></p>
+    <label class="agent-option"><input id="agentSession" type="checkbox" role="switch" aria-label="持续会话">
+      <span>持续会话<small>让 Codex 接续这份文件的对话。以前发送的正文、引用和工具结果可能继续作为上下文。</small></span>
+    </label>
+    <div class="agent-session-row">
+      <small id="agentSessionState"></small>
+      <button id="agentReset" aria-pressed="false">重置会话</button>
+    </div>
+    <div class="agent-tools-title"><strong>沙箱工具</strong><small id="agentBackend"></small></div>
+    <div class="agent-tools">
+      <label class="agent-option"><input id="agentPython" type="checkbox" role="switch" aria-label="Python"><span>Python</span></label>
+      <label class="agent-option"><input id="agentBash" type="checkbox" role="switch" aria-label="Bash"><span>Bash</span></label>
+    </div>
+    <p class="agent-help">沙箱不联网，工具只处理临时副本，输出可能发给模型。点「动作」或勾选「全文」后，工具可读已保存的完整正文，其他情况仅提供授权片段。关闭页面不会把临时文件写回原件。</p>
+    <label class="agent-option"><input id="agentAuto" type="checkbox" role="switch" aria-label="自动采用批注">
+      <span>自动采用批注<small>直接保存「动作」生成的批注。正文修改仍遵循修订确认策略。</small></span>
+    </label>
+    <div id="agentSettingsStatus" role="status" hidden></div>
+    <div class="actions"><button data-close>取消</button><button id="agentSave" class="primary">保存设置</button></div>
+  </dialog>
+  <dialog id="agentLogDialog" aria-labelledby="agentLogTitle">
+    <header>
+      <h2 id="agentLogTitle">交互日志</h2>
+      <span id="agentLogName"></span>
+      <button data-close aria-label="关闭日志">关闭</button>
+    </header>
+    <div class="agent-log-filters">
+      <input id="agentLogSearch" type="search" placeholder="搜索已加载的记录" aria-label="搜索已加载的记录" autocomplete="off">
+      <select id="agentLogType" aria-label="筛选事件类型">
+        <option value="">全部事件</option>
+        <option value="model">请求与回复</option>
+        <option value="tool">工具调用</option>
+        <option value="error">异常与中断</option>
+        <option value="state">执行状态</option>
+      </select>
+      <button id="agentLogAll" hidden>查看全部任务</button>
+    </div>
+    <div id="agentLogStatus">
+      <span id="agentLogCount" role="status"></span>
+      <span id="agentLogSync"></span>
+    </div>
+    <div id="agentLogScroll" role="region" aria-label="事件记录，最新在前" tabindex="0">
+      <div id="agentLogEvents"></div>
+      <p id="agentLogEmpty" hidden></p>
+      <button id="agentLogMore" hidden>加载更早记录</button>
+    </div>
+    <footer>本机 SQLite 明文保存，可包含原文、模型回复和工具输出。</footer>
+  </dialog>
   <dialog id="historyDialog">
     <h2>版本历史</h2>
     <p id="historyName"></p>

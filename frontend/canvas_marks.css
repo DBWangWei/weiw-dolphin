@@ -8,6 +8,7 @@
   --ink-mark:#ab6b06; --fill-mark:#ffdd51;
   border-radius:2px;
 }
+.canvas-mark[data-color="red"] { --ink-mark:#c01623; --fill-mark:#ff3737 }
 .canvas-mark[data-color="green"] { --ink-mark:#087a54; --fill-mark:#52d99a }
 .canvas-mark[data-color="blue"] { --ink-mark:#176dcc; --fill-mark:#75baff }
 .canvas-mark[data-color="pink"] { --ink-mark:#cb3960; --fill-mark:#ff8da1 }

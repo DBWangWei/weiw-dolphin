@@ -24,4 +24,4 @@ jobs:
       - name: Exercise Canvas and chat together in Edge
         env:
           WEIW_TEST_BROWSER: msedge
-        run: python -m unittest tests.canvas_browser tests.text_canvas_browser tests.workspace_browser tests.pdf_browser tests.actions_browser -v
+        run: python -m unittest tests.canvas_browser tests.text_canvas_browser tests.workspace_browser tests.pdf_browser tests.actions_browser tests.agent_panel_browser -v

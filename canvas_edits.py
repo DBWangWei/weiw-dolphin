@@ -21,8 +21,13 @@ def annotation_movement(raw):
     op = raw["op"]
     if op == "move":
         return {key: raw[key] for key in ("op", "start", "end", "destination")}
-    if op == "replaceAll":
-        return dict(op=op, query=_text(raw["query"]), length=len(_text(raw["text"])))
+    if op == "patches":
+        return dict(
+            op=op,
+            spans=[
+                (x["start"], x["end"], len(_text(x["text"]))) for x in raw["changes"]
+            ],
+        )
     return None
 
 
@@ -31,18 +36,34 @@ def _check_size(size):
         raise ReaderError("修改后的正文超过 200 万字符，请缩小修改范围。")
 
 
-def _replace_all(source, query, text):
-    if not query:
-        raise ReaderError("请填写要查找的文字。")
-    hits = source.count(query)
-    if not hits:
-        raise ReaderError("未找到要替换的文字。")
-    if query == text:
-        raise ReaderError("替换前后的文字相同。")
-    # count and replace both use non-overlapping literal matches. Bound the
-    # resulting document *before* multiplying arbitrary user-supplied strings.
-    _check_size(len(source) + hits * (len(text) - len(query)))
-    return source.replace(query, text)
+def _patches(source, changes):
+    if not isinstance(changes, list) or not 1 <= len(changes) <= 2000:
+        raise ReaderError("请提交 1 到 2,000 处明确的替换范围。")
+    parts = []
+    pos = 0
+    for change in changes:
+        if (
+            not isinstance(change, dict)
+            or set(change) != {"start", "end", "op", "quote", "text"}
+            or change["op"] != "replace"
+        ):
+            raise ReaderError("替换格式无效。")
+        a, b = change["start"], change["end"]
+        if (
+            type(a) is not int
+            or type(b) is not int
+            or not pos <= a < b <= len(source)
+            or source[a:b] != change["quote"]
+        ):
+            raise ReaderError("替换范围重叠、顺序错误或原文不一致。")
+        parts.extend([source[pos:a], _text(change["text"])])
+        pos = b
+    parts.append(source[pos:])
+    _check_size(sum(map(len, parts)))
+    result = "".join(parts)
+    if result == source:
+        raise ReaderError("正文没有变化。")
+    return result
 
 
 def _move(source, start, end, destination):
@@ -80,13 +101,10 @@ def plan_edit(doc, raw):
         # document edit even when the resulting text differs in only one spot.
         if op == "replace":
             return "document", document, _text(raw.get("text"))
-        if op == "replaceAll":
-            result = _replace_all(
-                source, _text(raw.get("query")), _text(raw.get("text"))
-            )
-            return "document", document, result
+        if op == "patches":
+            return "document", document, _patches(source, raw.get("changes"))
         raise ReaderError("此操作需要指定一个原文选区。")
-    if op == "replaceAll":
+    if op == "patches":
         raise ReaderError("全部替换需要明确选择全文。")
     if op not in ("replace", "insertBefore", "insertAfter", "delete", "move"):
         raise ReaderError("不支持的编辑操作。")

@@ -15,7 +15,7 @@ from workspace_model import current_span
 
 _FORMAT = "weiw-reader.annotations"
 _KINDS = ("highlight", "underline", "strike", "note")
-_COLORS = ("yellow", "green", "blue", "pink", "purple", "orange")
+_COLORS = ("red", "yellow", "green", "blue", "pink", "purple", "orange")
 _MAX_BYTES = 8 * 1024 * 1024
 MAX_ITEMS = 2000
 _LIMIT = "每个文档最多保存 2,000 条批注，文件大小上限为 8 MiB。"
@@ -24,29 +24,32 @@ _INVALID = "批注文件格式无效或版本不受支持，已保留原文件�
 _CONFLICT = "批注文件已在工作台外改变，未覆盖。请重新打开文档。"
 
 
-def mark_ranges(doc, query, *, exact=False):
-    """Resolve a literal phrase on the saved source, never on model offsets.
-
-    The local Find toolbar uses its exact source search. Agent marks additionally
-    ignore case and tolerate layout whitespace within verified PDF pages.
-    """
-    query = clean_text(query, 6000)
-    sections = [(0, len(doc.text))]
-    pattern = re.escape(query)
-    if doc.format == "pdf" and not exact and doc.pdf_spans:
-        words = re.findall(r"[^\s\u200b]+", query)
-        if not words:
-            raise ReaderError("请提供要标记的文字。")
-        pattern = r"[\s\u200b]+".join(map(re.escape, words))
-        sections = doc.pdf_spans
-    matcher = re.compile(pattern, 0 if exact else re.IGNORECASE)
-    ranges = []
-    for start, end in sections:
-        for hit in matcher.finditer(doc.text, start, end):
-            if len(ranges) >= MAX_ITEMS:
-                raise ReaderError("匹配超过 2,000 处，请使用更具体的短语。")
-            ranges.append(hit.span())
-    return ranges
+def check_mark(record, source):
+    """Only accept an exact span on the source that the caller owns."""
+    if not isinstance(record, dict) or set(record) != {
+        "op",
+        "start",
+        "end",
+        "quote",
+        "color",
+        "note",
+    }:
+        raise ReaderError(_BAD_EDIT)
+    a, b = record["start"], record["end"]
+    if (
+        type(a) is not int
+        or type(b) is not int
+        or not 0 <= a < b <= len(source)
+        or source[a:b] != record["quote"]
+    ):
+        raise ReaderError("批注选区与原文不一致，请重新请求动作。")
+    style = dict(kind=record["op"], color=record["color"], note=record["note"])
+    try:
+        _style(style)
+        clean_text(record["quote"], 100_000)
+    except (ValueError, TypeError) as exc:
+        raise ReaderError(_BAD_EDIT) from exc
+    return dict(start=a, end=b, **style)
 
 
 def _hash(text):
@@ -173,15 +176,15 @@ def _tool_offsets(items, before, operation):
                 mapped[key] = a + right - middle
             elif middle <= a and b <= right:
                 mapped[key] = a - (middle - left)
-    elif operation["op"] == "replaceAll":
-        query = operation["query"]
-        delta = operation["length"] - len(query)
-        hit, shift = before.find(query), 0
+    elif operation["op"] == "patches":
+        changes = iter(operation["spans"])
+        patch, shift = next(changes, None), 0
         for key, row in sorted(items.items(), key=lambda pair: pair[1]["start"]):
-            while hit >= 0 and hit + len(query) <= row["start"]:
-                shift += delta
-                hit = before.find(query, hit + len(query))
-            if hit < 0 or hit >= row["end"]:
+            while patch and patch[1] <= row["start"]:
+                a, b, n = patch
+                shift += n - (b - a)
+                patch = next(changes, None)
+            if not patch or patch[0] >= row["end"]:
                 mapped[key] = row["start"] + shift
     return mapped
 
@@ -330,28 +333,35 @@ class AnnotationStore:
         return item
 
     def add_many(self, revision, ranges, kind, color, note=""):
-        """Save locally resolved matches together, preserving all existing marks."""
+        return self.add_marks(
+            revision,
+            (
+                dict(start=a, end=b, kind=kind, color=color, note=note)
+                for a, b in ranges
+            ),
+        )
+
+    def add_marks(self, revision, marks):
+        """Validate the whole list and commit once. Do not partially apply a loop."""
         self._check_revision(revision)
-        style = dict(kind=kind, color=color, note=note)
         items = self._items.copy()
+
+        def key(row):
+            return tuple(row[k] for k in ("start", "end", "kind", "color", "note"))
+
         try:
-            _style(style)
-            seen = {
-                (item["start"], item["end"])
-                for item in items.values()
-                if not self._orphaned(item)
-                and all(item[key] == value for key, value in style.items())
-            }
+            seen = {key(row) for row in items.values() if not self._orphaned(row)}
             size = 0
-            for start, end in ranges:
-                item = self._new_item(start, end, style)
-                if (start, end) in seen:
+            for mark in marks:
+                style = {k: mark[k] for k in ("kind", "color", "note")}
+                _style(style)
+                item = self._new_item(mark["start"], mark["end"], style)
+                if key(item) in seen:
                     continue
-                # Bound staged quote data before serializing the full JSON.
-                size += len(item["quote"]) + len(note)
+                size += len(item["quote"]) + len(item["note"])
                 if len(items) >= MAX_ITEMS or size > _MAX_BYTES:
                     raise ReaderError(_LIMIT)
-                seen.add((start, end))
+                seen.add(key(item))
                 items[item["id"]] = item
         except (TypeError, ValueError) as exc:
             raise ReaderError(_BAD_EDIT) from exc

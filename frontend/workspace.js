@@ -63,12 +63,37 @@
     }
     refresh();
   }
+  async function timedFetch(url,options,timeout = 10000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(),timeout);
+    try {
+      const response = await fetch(url,{...options,signal:controller.signal});
+      return {response, data:await response.json()};
+    } finally { clearTimeout(timer); }
+  }
   async function post(body) {
     if (body.documentId) body.opened ??= tab(body.documentId)?.opened;
-    const response = await fetch('/action', {
+    const options = {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Reader': token },
       body: JSON.stringify(body),
-    });
+    };
+    if (body.action === 'send') {
+      let receipt;
+      try { receipt = await timedFetch('/action',options,15000); }
+      catch {
+        // The service may have queued the job even if the POST receipt was lost.
+        try {
+          const latest = await timedFetch('/updates?since=-1',{cache:'no-store',headers:{'X-Reader':token}});
+          if (latest.response.ok) update(latest.data);
+        } catch { /* normal polling keeps trying */ }
+        if ([...state.jobs,...state.chat].some(j => j.id === body.job)) return state;
+        throw new Error('未收到提交回执。请先查看连接和日志，核对任务后再试。');
+      }
+      if (!receipt.response.ok) throw new Error(receipt.data.error || '操作失败，请重试。');
+      update(receipt.data);
+      return receipt.data;
+    }
+    const response = await fetch('/action',options);
     const next = await response.json();
     if (!response.ok) throw new Error(next.error || '操作失败，请重试。');
     update(next);
@@ -88,13 +113,13 @@
   }
   async function poll() {
     try {
-      const res = await fetch('/updates?since=' + state.serial,
-        { cache: 'no-store', headers: { 'X-Reader': token } });
+      const {response:res,data} = await timedFetch('/updates?since=' + state.serial,
+        {cache:'no-store',headers:{'X-Reader':token}});
       if (!res.ok) {
         stopped = res.status === 403;
         throw new Error();
       }
-      update(await res.json());
+      update(data);
       $('connection').textContent = 'Codex';
       $('connection').classList.remove('lost');
     } catch {
@@ -290,6 +315,12 @@
       return '选区与未完成的修订重叠，仍可提问。';
     return '';
   }
+  function continueAction() {
+    const t = tab();
+    return t && t.view !== 'original' && !t.whole && !t.quote?.answerId && !t.refs.size &&
+      /^(ok(?:ay)?|yes|好的?|可以|行|同意|确认|接受)[！!。.]?$/i.test(query.value.trim())
+      ? doc()?.agent.continueId : null;
+  }
   function controls() {
     const d = doc(), t = tab(), q = t?.quote;
     for (const [id, item] of tabs) {
@@ -345,8 +376,9 @@
     const isRevision = query.value.trimStart().startsWith('Revise:');
     const issue = revisionIssue(current, t?.whole ? { whole: true } : range);
     const canSend = !!d && !imageOnly && !t.closing && !hasDraft() && !!query.value.trim().replace(/^Revise:/, '').trim();
-    $('submitChat').firstChild.nodeValue = isRevision ? '修订 ' : '提问 ';
+    $('submitChat').firstChild.nodeValue = isRevision ? '修订 ' : continueAction() ? '继续动作 ' : '提问 ';
     $('submitChat').disabled = !canSend || (isRevision && !!issue);
+    panel.sync();
     tools.sync();
     $('agentAction').disabled = !canSend || isRevision || !!q?.answerId || t?.view === 'original';
     $('revMode').disabled = !canSend || !!issue;
@@ -356,6 +388,8 @@
     $('hint').textContent = !d ? '打开文件后即可开始对话。' :
       imageOnly ? '这份 PDF 没有文字层，无法引用或修订。' :
       hasDraft() ? '请先保存或放弃当前文件的草稿。' :
+      continueAction() ? (d.agent.python || d.agent.bash ?
+        '继续上个动作，工具可读已保存全文。批注需另行确认。' : '继续上个未执行的动作，批注需另行确认。') :
       issue && (q || isRevision) ? issue :
       t.whole ? '已选择全文。修订将以整个文件为目标。' :
       state.policy === 'never' ? '修订无需确认，将自动写入文件。' :
@@ -426,6 +460,18 @@
     const j = byId(reply.dataset.id);
     if (j) cite(j, r.toString());
   });
+  function progress(j) {
+    const elapsed = Math.max(0, Math.floor((Date.now() - Date.parse(j.time))/1000)) || 0;
+    const phase = $('connection').classList.contains('lost') ? '已断开，等待重新连接' :
+      j.phase || (j.status === 'queued' ? '已排队' : '正在处理');
+    return ($('connection').classList.contains('lost') ? '' : '处理中 · ') + phase + ' · ' + elapsed + ' 秒';
+  }
+  setInterval(() => {
+    for (const j of [...state.jobs, ...pending.values()]) {
+      const bar = cards.get(j.id)?.querySelector('.progress');
+      if (bar) bar.textContent = progress(j);
+    }
+  }, 1000);
   function makeCard(j) {
     const article = node('article'), meta = node('div', 'meta');
     const d = doc(j.documentId);
@@ -435,6 +481,8 @@
       const target = byId(j.id)?.target;
       if (target && !hasDraft()) canvas.reveal({ref:canvas.ref, anchor:target.start});
     }), j.suggestAction ? '动作' : kind[j.kind], node('time','',stamp(j.time)));
+    if (['question','revision'].includes(j.kind))
+      meta.append(button('日志','job-log',() => panel.openLog(j.id,j.documentId)));
     article.append(meta);
     if (j.refs?.length) article.append(node('small', '', '引用 · ' + j.refs.join('、')));
     if (j.quote) article.append(node('blockquote', '', j.quote));
@@ -447,7 +495,7 @@
       article.append(node('div','result','等待确认 · 尚未写入'));
       actions.append(button('查看改动','reviewChange', () => showReview(j)));
     } else if (j.status !== 'done') {
-      article.append(node('div', 'result', j.status === 'queued' ? '已排队…' : 'Codex 处理中…'));
+      article.append(node('div','result progress', progress(j)));
     } else {
       article.append(node('div','result',j.version != null ? '已写入 · v' + j.version : 'Codex'));
       const reply = node('div', ['replace','canvas'].includes(j.kind) ? 'prompt' : 'reply', j.answer);
@@ -455,6 +503,16 @@
       article.append(reply);
       if (j.warning) article.append(node('div', 'error', j.warning));
       if (j.suggestion) tools.suggestion(article, actions, j);
+      else if (j.suggestAction) {
+        article.append(node('small','no-action','未生成可执行动作 · 未写入'));
+        actions.append(button('重新填写动作','',() => {
+          if (tab(j.documentId).input) return notice('请先处理输入框中的草稿。');
+          if (j.documentId !== current) activate(j.documentId);
+          query.value = byId(j.continued)?.instruction || j.instruction;
+          query.oninput();
+          query.focus();
+        }));
+      }
       if (!j.suggestAction && !['replace','canvas'].includes(j.kind)) {
         const use = button('用完整回答替换原文','wholeAnswer', () => editAnswer(byId(j.id),j.answer));
         actions.append(use, button('引用回答','citeAnswer',() => {
@@ -483,6 +541,7 @@
         cards.set(j.id,fresh);
         el = fresh;
       }
+      if (el.querySelector('.progress')) el.querySelector('.progress').textContent = progress(j);
       el.querySelector('.job-file').textContent = doc(j.documentId).name;
       const adopt = el.querySelector('.adoptAction');
       if (adopt) {
@@ -522,6 +581,8 @@
     let message = query.value.trim();
     if (forceRevision && !message.startsWith('Revise:')) message = 'Revise: ' + message;
     const revise = message.startsWith('Revise:');
+    const continueId = !revise && continueAction();
+    if (continueId) suggestAction = true;
     const target = t.whole ? {start:0, end:Array.from(d.text).length, whole:true} : targetFor(q);
     if (revise && revisionIssue(id, target)) return notice(revisionIssue(id, target));
     if (!(revise ? message.slice(7) : message).trim()) return;
@@ -530,7 +591,7 @@
     }));
     if (refs.some(r => hasDraft(r.documentId))) return notice('引用文件有草稿，请先保存。');
     const body = {
-      action:'send', suggestAction, documentId:id, job:crypto.randomUUID(), base:d.version, message,
+      action:'send', suggestAction, continueId, documentId:id, job:crypto.randomUUID(), base:d.version, message,
       view:t.view, refs, scope:t.whole ? 'document' : q ? 'selection' : 'visible', selection:null,
     };
     if (q?.answerId) {
@@ -644,6 +705,7 @@
 
   const host = { $, doc, tab, post, controls, activate, notice, byId, node, button,
     root:$('canvas'), canvas:() => canvas, actions:() => activeActions };
+  const panel = createAgentPanel({ $, doc, tab, post, notice, token });
   const tools = createCanvasTools(host);
   Object.defineProperty(window, 'canvasActions', { get:host.actions });
   setupTabs();

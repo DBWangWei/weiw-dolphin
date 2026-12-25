@@ -185,7 +185,7 @@ class WorkspaceTests(WorkspaceBrowserCase):
         gate = threading.Event()
         self.addCleanup(gate.set)
 
-        def respond(*args):
+        def respond(*args, **options):
             gate.wait(10)
             return {
                 "answer": "已改写建议",

@@ -1,4 +1,4 @@
-"""Resolve a Canvas quote to one source file. Codex never supplies coordinates or a path."""
+"""Resolve quotes to one source. Native model actions cannot supply coordinates or paths."""
 
 import html
 
@@ -19,33 +19,26 @@ the user explicitly requests changes to it. Do not add active elements, external
 All reference files are read-only. If unsupported, explain why in answer and return edits: []."""
 
 
-ACTION_RULES = """Recommend at most ONE action. Only use canvasActions listed in the input.
+ACTION_RULES = """Recommend one direct canvasAction or request a tool to compute individual operations.
+For a direct action only use canvasActions listed in the input.
 Return canvasAction={op,text,query,color}, all strings. No files, IDs, offsets or commands.
 Unused fields are empty strings. Use op=none if unsupported. For highlight, underline, strike
-or note, color is yellow, green, blue, pink, purple or orange and text is an optional comment
+or note, color is yellow, red, green, blue, pink, purple or orange and text is an optional comment
 (required for note). These annotating actions, hide, show, replace, insertBefore, insertAfter
 and delete act on the supplied selection only.
-For ALL occurrences of a specific phrase in the active file use highlightAll, underlineAll,
-strikeAll or noteAll, even in PDF preview or without a selection. Set query to the literal
-phrase only, color and text as for a single mark. This is ONE annotation action. The host
-searches locally, ignoring case and allowing PDF line wraps. Do not count occurrences yourself,
-ask for a manual selection, or use replaceAll for marks. Only suggest a file-wide mark when
-the user requests all occurrences. Never invent the phrase from unrelated context. Use none
-if asked for a semantic category, partial scope or exceptions you cannot express.
-For replace and insert*, text is the new content only. For find or makeVisible, query is a literal search string. For replaceAll (whole file only),
-query is the exact nonempty literal and text its replacement. showAll reveals hidden passages.
-revealNext reveals one. Never add active elements, external resources or scripts.
+For replace and insert*, text is the new content only. For find and makeVisible give a literal query.
+revealNext reveals one hidden range. For multiple occurrences or semantic filtering use the Python tool if supplied.
+Without Python return none and explain how to enable Python under 设置. A normal question is not an action.
+If using a tool, return op=none with unused fields empty. Do not ask for confirmation in prose.
+Never add active elements, external resources or scripts.
 Reference files are read-only. Explain the suggestion without claiming it has run."""
 
 MARKS = ("highlight", "underline", "strike", "note")
-BATCH_MARKS = {kind + "All": kind for kind in MARKS}
 
 
 def action_options(target):
-    ops = ["none", "find", "makeVisible", "revealNext", "showAll", *BATCH_MARKS]
-    if target and target.get("whole"):
-        ops.append("replaceAll")
-    elif target:
+    ops = ["none", "find", "makeVisible", "revealNext"]
+    if target and not target.get("whole"):
         ops.extend(
             [*MARKS, "hide", "show", "replace", "insertBefore", "insertAfter", "delete"]
         )
@@ -66,18 +59,24 @@ def validate_action(item, target):
     if op == "none":
         return None
     result = {"op": op}
-    if op in ("find", "makeVisible", "replaceAll") or op in BATCH_MARKS:
+    if op in ("find", "makeVisible"):
         result["query"] = clean_text(item["query"], 6000)
-    kind = BATCH_MARKS.get(op, op)
+    kind = op
     if kind in MARKS:
-        if item["color"] not in ("yellow", "green", "blue", "pink", "purple", "orange"):
+        if item["color"] not in (
+            "yellow",
+            "red",
+            "green",
+            "blue",
+            "pink",
+            "purple",
+            "orange",
+        ):
             raise ReaderError("不支持这种批注颜色。")
         result["color"] = item["color"]
         result["text"] = clean_text(item["text"], 8000, kind != "note")
-    if op in ("replace", "replaceAll", "insertBefore", "insertAfter"):
-        result["text"] = clean_text(
-            item["text"], MAX_CONTEXT, op in ("replace", "replaceAll")
-        )
+    if op in ("replace", "insertBefore", "insertAfter"):
+        result["text"] = clean_text(item["text"], MAX_CONTEXT, op == "replace")
     return result
 
 
@@ -142,6 +141,7 @@ def prepare(
     *,
     surroundings=None,
     suggest=False,
+    tool_rules="",
 ):
     """Freeze context on submission. No implicit other files, full source, or transcript."""
     preview_html = view == "preview" and doc.format == "html"
@@ -166,7 +166,12 @@ def prepare(
     else:
         a, b = target["start"], target["end"]
         if target.get("whole"):
-            data["document"] = doc.text
+            if suggest and tool_rules:
+                data["sourceSnapshot"] = dict(
+                    name="source.txt", characters=len(doc.text), version=doc.version
+                )
+            else:
+                data["document"] = doc.text
             data["outputFormat"] = "text" if doc.format == "pdf" else doc.format
             allowed["document"] = target
         else:
@@ -204,7 +209,9 @@ def prepare(
     prompt = "\n\n".join(
         (
             template,
-            CONTRACT,
+            CONTRACT
+            if not tool_rules
+            else tool_rules + "\n" + CONTRACT.split("\n", 1)[1],
             ACTION_RULES if suggest else REVISION if revision else QUESTION,
             payload,
         )

@@ -8,6 +8,17 @@ from canvas_edits import plan_edit
 from errors import ReaderError
 
 
+def changes(offsets, old, new):
+    return dict(
+        op="patches",
+        whole=True,
+        changes=[
+            dict(op="replace", start=i, end=i + len(old), quote=old, text=new)
+            for i in offsets
+        ],
+    )
+
+
 class CanvasEdits(unittest.TestCase):
     def setUp(self):
         self.doc = SimpleNamespace(text="🧪 ABC 与 ABC", version=7, format="markdown")
@@ -52,10 +63,10 @@ class CanvasEdits(unittest.TestCase):
         edits = [
             (dict(op="replace", text="<em>你\r好</em>"), "<em>你\n好</em>"),
             (
-                dict(op="replaceAll", query="aa", text="<b>X</b>"),
+                changes([3], "aa", "<b>X</b>"),
                 "<p><b>X</b>a AaA</p>",
             ),
-            (dict(op="replaceAll", query="a", text=""), "<p> AA</p>"),
+            (changes([3, 4, 5, 8], "a", ""), "<p> AA</p>"),
         ]
         for raw, expected in edits:
             with self.subTest(raw=raw):
@@ -66,7 +77,7 @@ class CanvasEdits(unittest.TestCase):
 
     def test_replace_all_is_literal_and_does_not_rescan_replacements(self):
         self.doc.text = ".*\n.*\n.*"
-        raw = dict(op="replaceAll", whole=True, query=".*\r\n", text=".*.*")
+        raw = changes([0, 3], ".*\n", ".*.*")
         self.assertEqual(plan_edit(self.doc, raw)[2], ".*" * 5)
 
     def test_move_is_an_atomic_reorder_in_pre_edit_coordinates(self):
@@ -120,19 +131,20 @@ class CanvasEdits(unittest.TestCase):
             with self.subTest(op=op), self.assertRaises(ReaderError):
                 plan_edit(self.doc, dict(op=op, text="x", view="source"))
 
-    def test_replace_all_needs_explicit_document_target_and_matches(self):
-        raw = dict(op="replaceAll", query="ABC", text="DEF", whole=True)
-        for changes in [
-            {"whole": False},
-            {"whole": "true"},
-            {"query": ""},
-            {"query": None},
-            {"query": "not found"},
-            {"text": "ABC"},
-            {"text": False},
+    def test_explicit_disjoint_exact_ranges_and_document_permission_required(self):
+        raw = changes([2, 8], "ABC", "DEF")
+        for data in [
+            dict(raw, whole=False),
+            dict(raw, whole="true"),
+            dict(raw, changes=[]),
+            changes([2, 2], "ABC", "DEF"),
+            changes([8, 2], "ABC", "DEF"),
+            changes([2], "XYZ", "123"),
+            changes([8], "ABC", "ABC"),
+            changes([8], "ABC", False),
         ]:
-            with self.subTest(changes=changes), self.assertRaises(ReaderError):
-                plan_edit(self.doc, dict(raw, **changes))
+            with self.subTest(data=data), self.assertRaises(ReaderError):
+                plan_edit(self.doc, data)
 
     def test_limit_applies_to_final_size_including_escaped_text(self):
         self.doc.text = "aaa"
@@ -140,15 +152,13 @@ class CanvasEdits(unittest.TestCase):
         with patch("canvas_edits.MAX_TEXT", 6):
             for raw in [
                 dict(op="replace", whole=True, text="a" * 7),
-                dict(op="replaceAll", whole=True, query="a", text="xxx"),
+                changes([0, 1, 2], "a", "xxx"),
                 dict(op="insertBefore", start=0, end=1, quote="a", text="abcd"),
                 dict(op="replace", start=0, end=1, quote="a", text="&"),
             ]:
                 with self.subTest(raw=raw), self.assertRaises(ReaderError):
                     plan_edit(self.doc, raw)
             self.assertEqual(
-                plan_edit(
-                    self.doc, dict(op="replaceAll", whole=True, query="a", text="xx")
-                )[2],
+                plan_edit(self.doc, changes([0, 1, 2], "a", "xx"))[2],
                 "xxxxxx",
             )

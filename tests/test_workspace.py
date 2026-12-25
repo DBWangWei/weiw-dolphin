@@ -324,7 +324,7 @@ class Files(unittest.TestCase):
     def test_async_remap_and_overlap(self):
         gate = threading.Event()
 
-        def respond(prompt, revision, learn):
+        def respond(prompt, revision, learn, **options):
             if "slow" in prompt:
                 gate.wait(5)
                 return suggestion("DEF")

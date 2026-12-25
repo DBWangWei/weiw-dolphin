@@ -131,8 +131,7 @@ export interface Workspace {
 export type Bounds = Readonly<{start: number; end: number}>;
 export type TextRange = RangeTarget & Readonly<{anchor: Bounds; opened: number}>;
 export type MarkKind = 'highlight' | 'underline' | 'strike' | 'note';
-export type MarkColor = 'yellow' | 'green' | 'blue' | 'pink' | 'purple' | 'orange';
-export type BatchResult = Readonly<{count: number; added: number}>;
+export type MarkColor = 'red' | 'yellow' | 'green' | 'blue' | 'pink' | 'purple' | 'orange';
 export type MarkStyle = Readonly<{kind: MarkKind; color: MarkColor; note: string}>;
 export type Annotation = Bounds & MarkStyle & Readonly<{
   id: string; quote: string; orphaned: boolean;
@@ -153,14 +152,10 @@ export interface CanvasActions {
   makeVisible(target: string | TextRange | Location): Promise<void>;
   hide(range: TextRange): Promise<void>;
   show(range: TextRange): void;
-  showAll(): void;
   revealNext(): void;
   clearFocus(): void;
   hiddenRanges(): TextRange[];
   listAnnotations(): Annotation[];
-  /** Literal, case-sensitive matching, as in find(). One atomic sidecar commit. */
-  markAll(query: string, kind: MarkKind, color?: MarkColor, note?: string): Promise<BatchResult>;
-  highlightAll(query: string, color?: MarkColor, note?: string): Promise<BatchResult>;
   highlight(range: TextRange, color?: MarkColor, note?: string): Promise<void>;
   underline(range: TextRange, color?: MarkColor, note?: string): Promise<void>;
   strikeThrough(range: TextRange, color?: MarkColor, note?: string): Promise<void>;
@@ -172,7 +167,6 @@ export interface CanvasActions {
   insertAfter(range: TextRange, text: string): Promise<void>;
   delete(range: TextRange): Promise<void>;
   move(range: TextRange, destination: number): Promise<void>;
-  replaceAll(query: string, text: string): Promise<void>;
 }
 declare global {
   interface Window { readonly canvasActions: CanvasActions | null }

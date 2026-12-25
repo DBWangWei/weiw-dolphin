@@ -1,13 +1,12 @@
 // UI commands and Codex suggestions share the same checked action methods.
 function createCanvasTools(host) {
   const { $, doc, tab, actions, controls, notice, byId, node, button } = host;
-  const colors = { yellow:['黄','#ffda4e'], green:['绿','#52d99a'], blue:['蓝','#75baff'],
+  const colors = { red:['红','#ff3737'], yellow:['黄','#ffda4e'], green:['绿','#52d99a'], blue:['蓝','#75baff'],
     pink:['粉','#ff8da1'], purple:['紫','#c7a2ff'], orange:['橙','#ffac60'] };
   const styles = {highlight:'高亮', underline:'下划线', strike:'删除线', note:'文字批注'};
-  const batchStyles = { highlightAll:'高亮', underlineAll:'下划线', strikeAll:'删除线', noteAll:'文字批注' };
   const names = { ...styles, find:'查找', makeVisible:'定位', hide:'隐藏', show:'显示',
-    showAll:'全部显示', revealNext:'揭示下一处', replace:'替换', insertBefore:'前插',
-    insertAfter:'后插', delete:'删除', replaceAll:'全文替换（含源码标记）' };
+    revealNext:'揭示下一处', replace:'替换', insertBefore:'前插',
+    insertAfter:'后插', delete:'删除', marks:'批注', changes:'正文修改' };
   let color, painted, search, editing, annotation;
   async function attempt(run, control) {
     if (control) {
@@ -47,7 +46,7 @@ function createCanvasTools(host) {
   function pick(key) {
     color = key;
     $('highlightText').style.setProperty('--swatch', colors[key][1]);
-    $('highlightAll').style.setProperty('--swatch', colors[key][1]);
+    $('markMatches').style.setProperty('--swatch', colors[key][1]);
     for (const el of $('colors').children) el.setAttribute('aria-pressed', String(el.dataset.color === color));
   }
   for (const [key,[label,fill]] of Object.entries(colors)) {
@@ -81,12 +80,12 @@ function createCanvasTools(host) {
     $('hideText').disabled = !selected;
     $('editText').disabled = !selected;
     $('findText').disabled = $('annotationList').disabled = blocked;
-    if (search) $('highlightAll').disabled = blocked || !!warning || !!$('highlightAll').dataset.busy ||
+    if (search) $('markMatches').disabled = blocked || !!warning || !!$('markMatches').dataset.busy ||
       !search.hits.length || !$('searchInput').value.trim();
     $('annotationList').querySelector('b').textContent = items.length;
     $('markWarning').hidden = !warning;
     $('markWarning').textContent = warning;
-    $('showAll').hidden = $('revealNext').hidden = blocked || !scene.hidden.length || t.view !== 'preview';
+    $('revealHidden').hidden = $('revealNext').hidden = blocked || !scene.hidden.length || t.view !== 'preview';
     $('revealNext').querySelector('b').textContent = scene.hidden.length;
     if (t.draft) {
       if (painted) host.canvas().decorate([],[],null);
@@ -117,7 +116,7 @@ function createCanvasTools(host) {
     },btn);
   }
   $('hideText').onclick = () => attempt(() => actions().hide(actions().getSelection()),$('hideText'));
-  $('showAll').onclick = () => attempt(() => actions().showAll());
+  $('revealHidden').onclick = () => attempt(() => { const api = actions(); for (const r of api.hiddenRanges()) api.show(r); });
   $('revealNext').onclick = () => attempt(() => actions().revealNext());
 
   function openNote(api,revision,item) {
@@ -195,7 +194,7 @@ function createCanvasTools(host) {
     search.hits = value ? actions().find(value) : [];
     search.index = -1;
     $('searchCount').textContent = value ? search.hits.length + ' 处' : '';
-    $('searchPrev').disabled = $('searchNext').disabled = $('replaceAll').disabled = !search.hits.length;
+    $('searchPrev').disabled = $('searchNext').disabled = $('replaceMatches').disabled = !search.hits.length;
     actions().clearFocus();
   }
   async function step(dir) {
@@ -218,7 +217,7 @@ function createCanvasTools(host) {
 
   function openEdit(all) {
     const api = actions(), query = all ? $('searchInput').value : null;
-    editing = {api,query,range:all ? null : api.getSelection()};
+    editing = {api,query,hits:all ? search.hits : null,range:all ? null : api.getSelection()};
     $('editTitle').textContent = all ? '全部替换 · ' + search.hits.length + ' 处' : '编辑选区';
     $('editQuote').textContent = all ? query : tab().quote.text;
     $('editKind').hidden = all;
@@ -238,20 +237,29 @@ function createCanvasTools(host) {
       op === 'delete' ? '将删除选中文字。可通过版本历史恢复。' : '遵循右侧的修订确认设置，接受后自动保存。';
   };
   $('editText').onclick = () => openEdit(false);
-  $('replaceAll').onclick = () => openEdit(true);
-  $('highlightAll').onclick = () => attempt(async () => {
+  $('replaceMatches').onclick = () => openEdit(true);
+  $('markMatches').onclick = () => attempt(async () => {
     const here = search, value = $('searchInput').value, api = actions();
-    const result = await api.highlightAll(value,color);
+    const d = doc();
+    api.getLocation(); // Revalidate the mounted version and edit state.
+    const marks = here.hits.map(({anchor}) => ({...anchor, op:'highlight', quote:value, color, note:''}));
+    const {batch:result} = await host.post({action:'annotate',op:'add',documentId:d.documentId,
+      view:tab().view, base:d.version, revision:d.annotations.revision, marks});
     if (search === here && actions() === api && value === $('searchInput').value) {
       $('searchCount').textContent = result.count + ' 处 · 新增 ' + result.added;
       if (result.count) await revealMark(api,here.hits[0].anchor.start);
     }
-  },$('highlightAll'));
+  },$('markMatches'));
   $('applyText').onclick = () => {
     const {api,range,query} = editing, text = $('editBody').value, op = $('editKind').value;
     if (!query && op !== 'delete' && !text) return $('editBody').focus();
     saveDialog($('editDialog'),() => {
-      if (query) return api.replaceAll(query,text);
+      if (query) {
+        api.getLocation();
+        const changes = editing.hits.map(({anchor}) => ({...anchor,op:'replace',quote:query,text}));
+        return host.post({action:'canvasEdit',documentId:api.ref.documentId,base:api.ref.version,
+          view:tab().view,op:'patches',whole:true,changes});
+      }
       if (op !== 'move') return api[op](range,text);
       const hits = api.find(text);
       if (hits.length !== 1) throw new Error('目标文字须在文档中出现且只出现一次。');
@@ -271,36 +279,64 @@ function createCanvasTools(host) {
   async function adopt(j) {
     if (!j || !doc(j.documentId) || tab(j.documentId).draft) throw new Error('请先核对目标文件和草稿。');
     const {op,query} = j.suggestion;
-    const batch = Object.hasOwn(batchStyles,op);
+    const batch = op === 'marks' || op === 'changes';
     if (batch && doc(j.documentId).version !== j.suggestion.version)
       throw new Error('全文已变化，请重新请求动作。');
-    const needsRange = !batch && !['find','makeVisible','showAll','revealNext','replaceAll'].includes(op);
-    if ((needsRange && (!j.target || j.target.whole)) || (op === 'replaceAll' && !j.target?.whole))
+    const needsRange = !batch && !['find','makeVisible','revealNext'].includes(op);
+    if ((needsRange && (!j.target || j.target.whole)) || (op === 'changes' && !j.target?.whole))
       throw new Error('原文已变化，请重新选择文字并请求动作。');
-    const view = ['hide','show','showAll','revealNext'].includes(op) ? 'preview' : j.view;
+    const view = ['hide','show','revealNext'].includes(op) ? 'preview' : j.view;
     if (doc().documentId !== j.documentId || tab().view !== view) host.activate(j.documentId,view);
     const api = actions();
     if (op === 'find') { openSearch(query); return step(1); }
     if (op === 'makeVisible') return api.makeVisible(query);
-    if (op === 'revealNext' || op === 'showAll') return api[op]();
+    if (op === 'revealNext') return api[op]();
     if (op === 'hide' || op === 'show') return api[op](api.range(j.target.start,j.target.end));
     const d = doc();
     await host.post({action:'adopt', suggestionId:j.id, documentId:d.documentId,
       opened:d.opened, base:d.version, revision:d.annotations.revision});
-    if (batch) await revealMark(api,j.suggestion.first.start);
+    if (op === "marks") await revealMark(api,j.suggestion.first.start);
   }
   function suggestion(article,container,j) {
     const {op,text,query,color:c} = j.suggestion;
-    const batch = Object.hasOwn(batchStyles,op);
-    const name = batch ? '全文' + batchStyles[op] + ' · ' + j.suggestion.count + ' 处' : names[op];
-    const label = [name, c && colors[c][0] + '色', query && '「' + query + '」'].filter(Boolean);
-    article.append(node('div','suggestion',label.join(' · ') + (text ? '\n' + text :
-      ['replace','replaceAll'].includes(op) ? ' · 替换为空（删除）' : '')));
-    if (batch) {
+    if (!Object.hasOwn(names,op)) {
+      article.append(node('small','',j.adopted ? '旧版动作 · 已采用' : '旧版动作已停用，请重新提交。'));
+      return;
+    }
+    const label = [names[op], c && colors[c][0] + '色', query && '「' + query + '」',
+      j.suggestion.count && j.suggestion.count + ' 处'].filter(Boolean);
+    if (op === 'marks') {
+      const tags = new Set(j.suggestion.marks.map(m => colors[m.color][0] + '色' + styles[m.kind]));
+      if (tags.size === 1) label.push(...tags);
+    }
+    article.append(node('div','suggestion',label.join(' · ') + (op === 'changes' ? '' :
+      text ? '\n' + text : op === 'replace' ? ' · 替换为空（删除）' : '')));
+    if (op === 'marks') {
       const d = doc(j.documentId);
-      const detail = d.format === 'pdf' && d.pdfSpans.length ? '忽略大小写，合并页内空白' :
-        ['markdown','html'].includes(d.format) ? '在源码中查找，忽略大小写' : '忽略大小写';
-      article.append(node('small','batchInfo',detail + ' · 仅保存批注'));
+      if (d.version === j.suggestion.version) {
+        const list = node('details','mark-preview'), chars = Array.from(d.text);
+        list.append(node('summary','', '核对批注位置'));
+        for (const mark of j.suggestion.marks) {
+          const {start,end,kind,color,note} = mark;
+          const page = d.pdfSpans?.findIndex(([a,b]) => a <= start && start < b);
+          const caption = (page >= 0 ? '第 ' + (page+1) + ' 页 · ' : '') + colors[color][0] + '色' + styles[kind];
+          const row = node('p','', caption + '　' + chars.slice(Math.max(0,start-14),start).join(''));
+          const sample = node('mark','',chars.slice(start,Math.min(end,start+100)).join(''));
+          sample.style.background = colors[color][1];
+          row.append(sample,chars.slice(end,end+14).join(''), note ? ' · ' + note : '');
+          row.append(' ',button('定位','',() => attempt(async () => {
+            const file = doc(j.documentId);
+            if (!file || file.version !== j.suggestion.version || tab(j.documentId).draft)
+              throw new Error('文件或版本已变化，请核对最新正文。');
+            if (doc() !== file || tab().view !== 'preview') host.activate(j.documentId,'preview');
+            const api = actions();
+            await api.makeVisible(api.range(start,end));
+          })));
+          list.append(row);
+        }
+        article.append(list);
+      }
+      article.append(node('small','batchInfo','仅保存批注'));
     }
     const use = button('采用动作','adoptAction',async () => {
       use.dataset.busy = '1';
@@ -316,6 +352,10 @@ function createCanvasTools(host) {
     if (!j) return;
     const expired = j.suggestion.version != null && j.suggestion.version !== doc(j.documentId).version;
     use.disabled = !!(j.adopted || j.reviewing || expired || use.dataset.busy);
+    const status = use.closest('article')?.querySelector('.result');
+    if (status && (j.suggestion.op === 'marks' || j.suggestion.op === 'changes' ||
+        Object.hasOwn(styles,j.suggestion.op)))
+      status.textContent = j.adopted ? '已保存' : expired ? '建议已过期，未写入' : '等待确认 · 尚未写入';
     use.textContent = j.adopted ? '已采用' : j.reviewing ? '等待确认' : expired ? '版本已变化，请重试' : '采用动作';
     const info = use.closest('article')?.querySelector('.batchInfo');
     if (info && j.adopted) {

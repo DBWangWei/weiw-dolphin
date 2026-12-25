@@ -138,7 +138,7 @@ class CanvasActions(unittest.TestCase):
                 suggestion("highlightAll", color="red", query="ABC"),
                 suggestion("noteAll", color="purple", query="ABC"),
                 dict(suggestion("strikeAll", color="blue", query="ABC"), start=0),
-                suggestion("highlight", color="red"),
+                suggestion("highlight", color="invalid"),
                 suggestion("note", color="yellow"),
                 suggestion("find", query=" "),
                 suggestion("insertAfter", text="\0"),
@@ -201,95 +201,37 @@ class CanvasActions(unittest.TestCase):
         )
         self.assertEqual(self.doc()["text"], "ABC🧪 ABC 和 ")
         self.request(
-            "canvasEdit", op="replaceAll", whole=True, query="🧪", text="试\r\n"
+            "canvasEdit",
+            op="patches",
+            whole=True,
+            changes=[dict(op="replace", start=3, end=4, quote="🧪", text="试\r\n")],
         )
         first, second = self.doc()["annotations"]["items"]
         self.assertEqual((first["start"], second["start"]), (6, 0))
         self.assertFalse(first["orphaned"] or second["orphaned"])
-        self.request("canvasEdit", op="replaceAll", whole=True, query="ABC", text="XX")
+        self.request(
+            "canvasEdit",
+            op="patches",
+            whole=True,
+            changes=[
+                dict(op="replace", start=i, end=i + 3, quote="ABC", text="XX")
+                for i in (0, 6)
+            ],
+        )
         self.assertTrue(all(i["orphaned"] for i in self.doc()["annotations"]["items"]))
 
-    def test_agent_marks_all_even_without_selection_or_full_prompt(self):
-        self.w.action(dict(action="policy", policy="never"))
-        action = suggestion("highlightAll", query="abc", color="green")
-        item = self.ask("first", action, scope="visible", visible="🧪", selection=None)
-        self.assertEqual(self.payload["context"], "🧪")
-        self.assertIn("highlightAll", self.payload["canvasActions"])
-        self.assertNotIn("replaceAll", self.payload["canvasActions"])
-        self.assertIsNone(item["target"])
-        self.assertEqual(item["suggestion"]["count"], 2)
-        self.assertEqual(item["suggestion"]["first"], dict(start=2, end=5))
-        self.assertEqual(self.doc()["annotations"]["items"], [])
-        revision = self.doc()["annotations"]["revision"]
-        self.request(
-            "adopt", suggestionId="first", revision=revision, query="和", color="blue"
-        )
-        marks = self.doc()["annotations"]["items"]
-        self.assertEqual(
-            [(m["start"], m["color"]) for m in marks], [(2, "green"), (8, "green")]
-        )
-        self.ask("again", action, scope="document", selection=None)
-        with self.assertRaises(ReaderError):
-            self.request("adopt", suggestionId="again", revision=revision)
-        self.request(
-            "adopt",
-            suggestionId="again",
-            revision=self.doc()["annotations"]["revision"],
-        )
-        self.request("close")
-        self.w.open_file(self.path)
-        self.assertEqual(self.doc()["annotations"]["items"], marks)
-        self.assertEqual(self.doc()["version"], 0)
-        self.assertEqual(self.path.read_text(encoding="utf-8"), self.original)
-        self.assertEqual(
-            {j["id"]: j["added"] for j in self.w.view()["chat"]},
-            {"first": 2, "again": 0},
-        )
-        with self.assertRaises(ReaderError):
-            self.request(
-                "adopt",
-                suggestionId="first",
-                revision=self.doc()["annotations"]["revision"],
-            )
-
-    def test_batch_no_match_never_offers_adoption_or_runs_regex(self):
-        item = self.ask(
-            "missing", suggestion("underlineAll", query="A.C", color="pink")
+    def test_single_action_api_and_document_patches_preview_lock_and_history(self):
+        item = self.ask("all", suggestion("none"), scope="document", selection=None)
+        self.assertFalse(
+            any(op.endswith("All") for op in self.payload["canvasActions"])
         )
         self.assertIsNone(item["suggestion"])
-        self.assertIn("没有找到", item["answer"])
-        self.assertFalse(self.path.with_name(self.path.name + ".weiw.json").exists())
-
-    def test_batch_suggestions_expire_if_document_changes_before_reply_or_adoption(
-        self,
-    ):
-        action = suggestion("noteAll", query="ABC", text="复核", color="blue")
-        self.ask("ready", action)
-        with self.w.lock:
-            self.send("late", action)
-            self.request(
-                "canvasEdit", op="replace", start=0, end=1, quote="🧪", text="ABC"
-            )
-        self.assertEqual(self.result("late")["status"], "error")
-        with self.assertRaises(ReaderError):
-            self.request(
-                "adopt",
-                suggestionId="ready",
-                revision=self.doc()["annotations"]["revision"],
-            )
-        self.assertEqual(self.doc()["annotations"]["items"], [])
-
-    def test_document_suggestion_goes_through_preview_lock_and_history(self):
-        item = self.ask(
-            "all",
-            suggestion("replaceAll", query="ABC", text="DEF"),
-            scope="document",
-            selection=None,
-        )
-        self.assertIn("replaceAll", self.payload["canvasActions"])
-        self.assertNotIn("delete", self.payload["canvasActions"])
         self.assertEqual(self.doc()["version"], 0)
-        state = self.request("canvasEdit", whole=True, **item["suggestion"])
+        changes = [
+            dict(op="replace", start=i, end=i + 3, quote="ABC", text="DEF")
+            for i in (2, 8)
+        ]
+        state = self.request("canvasEdit", whole=True, op="patches", changes=changes)
         (pending,) = state["jobs"]
         expected = self.original.replace("ABC", "DEF")
         self.assertEqual(
