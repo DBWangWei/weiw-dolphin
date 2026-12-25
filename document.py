@@ -157,6 +157,7 @@ def render_document(info, boot):
         "READER_BLOCKS": packed(info),
         "LOCAL_SNAPSHOT": packed(boot),
         "PANEL": asset("panel.html"),
+        "SLIDE_CANVAS_JS": asset("slide_canvas.js"),
         "DOCK_CSS": asset("dock.css"),
         "CHAT_JS": asset("preferences.js") + "\n" + asset("chat.js"),
     }

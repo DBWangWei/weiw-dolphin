@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import webbrowser
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime as _JournalClock
 from http.cookies import SimpleCookie
@@ -252,6 +253,7 @@ class Reader:
                     parts = self.locate(job["request"]["origin"], state)
                 jobs.append({**job, "locked": parts})
             state.update(
+                documentId=self.doc_id,
                 jobs=jobs,
                 serial=self.serial,
                 preferences=preferences,
@@ -447,6 +449,9 @@ class Reader:
             self.serial += 1
 
     def action(self, raw):
+        # Existing single-document clients have a per-reader token but no ID.
+        if raw.get("documentId", self.doc_id) != self.doc_id:
+            raise ReaderError("请求来自另一份文档，未写入。请切回原文档。")
         with self.lock:
             state = self.journal.state()
             ver = state["version"]
@@ -518,10 +523,27 @@ class Reader:
             return self.view()
 
 
+def workspace_build():
+    """Match the installed server and its UI, independently of the open files."""
+    digest = hashlib.sha256()
+    for pattern in (
+        "*.py",
+        "frontend/*.html",
+        "frontend/*.css",
+        "frontend/*.js",
+        "frontend/pdfjs.zip",
+    ):
+        for path in sorted(ROOT.glob(pattern)):
+            digest.update(path.name.encode())
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
 class ReaderServer(ThreadingHTTPServer):
     # Windows SO_REUSEADDR allows a second listener on an active port.
     # A second launch must instead check /identity on the running instance.
     allow_reuse_address = sys.platform != "win32"
+    build = None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -541,6 +563,13 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, bytes):
             body = packed(body).encode()
         self.send_response(status)
+        viewer = hasattr(self.server.reader, "pdf_resource") and (
+            self.path == "/" or self.path.startswith("/pdfjs/")
+        )
+        scripts = (
+            "'unsafe-inline' 'self' 'wasm-unsafe-eval'" if viewer else "'unsafe-inline'"
+        )
+        extras = "worker-src 'self'; font-src 'self' data: blob:;" if viewer else ""
         for name, value in [
             ("Content-Type", mime),
             ("Cache-Control", "no-store"),
@@ -550,7 +579,7 @@ class Handler(BaseHTTPRequestHandler):
             ("Cross-Origin-Resource-Policy", "same-origin"),
             (
                 "Content-Security-Policy",
-                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                f"default-src 'none'; script-src {scripts}; {extras} style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
             ),
             ("Content-Length", str(len(body))),
         ]:
@@ -611,9 +640,46 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {})
         r = self.server.reader
         if self.path == "/identity":
-            return self.reply(200, {"id": self.server.identity})
+            return self.reply(
+                200, {"id": self.server.identity, "build": self.server.build}
+            )
         if self.path.startswith("/start/") and self.enter():
             return
+        if hasattr(r, "pdf_resource") and self.path.startswith("/pdfjs/"):
+            if not self.authorized():
+                return self.reply(403, {})
+            name = self.path.removeprefix("/pdfjs/")
+            # Look up a member by its exact archive name. Never extract to disk.
+            try:
+                with zipfile.ZipFile(ROOT / "frontend/pdfjs.zip") as assets:
+                    data = assets.read(name)
+            except (OSError, KeyError, zipfile.BadZipFile):
+                return self.reply(404, {})
+            mime = {
+                ".mjs": "text/javascript",
+                ".js": "text/javascript",
+                ".wasm": "application/wasm",
+            }
+            return self.reply(
+                200, data, mime.get(Path(name).suffix, "application/octet-stream")
+            )
+        if hasattr(r, "pdf_resource") and self.path.startswith("/pdf/"):
+            if not self.authorized() or not self.has_token():
+                return self.reply(403, {})
+            try:
+                resource = r.pdf_resource(self.path)
+                if isinstance(resource, bytes):
+                    return self.reply(200, resource, "application/pdf")
+                return self.reply(200, resource)
+            except ReaderError as exc:
+                return self.reply(409, {"error": str(exc)})
+        if hasattr(r, "agent_log") and self.path.startswith("/agent-log?"):
+            if not self.authorized() or not self.has_token():
+                return self.reply(403, {})
+            try:
+                return self.reply(200, r.agent_log(self.path.partition("?")[2]))
+            except (ValueError, ReaderError):
+                return self.reply(400, {"error": "请核对日志范围和打开的文件。"})
         if self.path.startswith("/updates?since="):
             # A new document on this port replaces the cookie in every tab.
             # Require the original page token before returning any document data.
@@ -628,13 +694,25 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/" and not self.path.startswith("/start/"):
             return self.reply(404, {})
         if not self.authorized():
-            return self.reply(
-                403,
-                '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>打开讲稿对话</title><main style="font:18px/1.8 system-ui;margin:15vh auto;max-width:36em;padding:1em;color:#183a54"><h2>重新打开讲稿对话</h2>请用原来的启动器或命令重新打开这份讲稿，使用新打开的浏览器窗口。</main></html>'.encode(
-                    "utf-8"
-                ),
-                "text/html; charset=utf-8",
+            if hasattr(r, "pdf_resource"):
+                title = "文件工作台正在运行"
+                hint = (
+                    "此窗口尚未连接。请重新运行 open-workspace.command（macOS）或 "
+                    "open-workspace.cmd（Windows），使用自动打开的窗口。"
+                    "直接输入本机地址无法建立新会话。"
+                )
+            else:
+                title = "重新打开讲稿对话"
+                hint = (
+                    "请用原来的启动器或命令重新打开这份讲稿，使用新打开的浏览器窗口。"
+                )
+            page = (
+                '<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
+                f'<title>{title}</title><main style="font:18px/1.8 system-ui;'
+                'margin:15vh auto;max-width:36em;padding:1em;color:#183a54">'
+                f"<h2>{title}</h2>{hint}</main></html>"
             )
+            return self.reply(403, page.encode(), "text/html; charset=utf-8")
         self.reply(
             200, r.document({**r.view(), "token": r.token}), "text/html; charset=utf-8"
         )
@@ -652,7 +730,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403, {"error": "连接已更新，请刷新页面。"})
         try:
             n = int(self.headers.get("Content-Length", "0"))
-            if not 0 < n < 160000:
+            if not 0 < n < getattr(r, "request_limit", 160000):
                 raise ValueError("size")
             self.connection.settimeout(15)
             req = json.loads(self.rfile.read(n))
@@ -674,28 +752,49 @@ class Handler(BaseHTTPRequestHandler):
 
 def parse_args(argv=None):
     opt = argparse.ArgumentParser()
-    inputs = opt.add_mutually_exclusive_group()
-    inputs.add_argument(
-        "source",
-        nargs="?",
+    opt.add_argument(
+        "files",
+        nargs="*",
         type=Path,
-        help="讲稿 JSON 或含 readerBlocks 的 HTML",
+        help="讲稿 JSON 或工作台 HTML，或多份 Markdown / HTML / TXT / PDF",
     )
-    inputs.add_argument(
-        "--demo", action="store_true", help="打开五页示例，单独保存数据"
+    modes = opt.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--workspace",
+        action="store_true",
+        help="打开多文件工作台，接受编辑后自动写入文件",
     )
+    modes.add_argument("--demo", action="store_true", help="打开五页示例，单独保存数据")
     opt.add_argument("--no-open", action="store_true")
     opt.add_argument("--port", type=int)
     opt.add_argument("--data-dir", type=Path)
-    args = opt.parse_args(argv)
-    if args.source is None:
+    args = opt.parse_intermixed_args(argv)
+    if args.files and args.demo:
+        opt.error("--demo 不能与文件路径一起使用")
+    args.source = args.files[0] if args.files else None
+    if not args.demo and args.source:
+        suffix = args.source.suffix.lower()
+        if len(args.files) > 1 or suffix in (
+            ".md",
+            ".markdown",
+            ".txt",
+            ".pdf",
+            ".htm",
+        ):
+            args.workspace = True
+        elif suffix == ".html" and not args.workspace:
+            try:
+                load_document(args.source.expanduser())
+            except ReaderError:
+                args.workspace = True
+    if args.source is None and not args.workspace:
         args.source = (
             ROOT
             / "examples"
             / ("model-disagreement.json" if args.demo else "demo.json")
         )
     if args.port is None:
-        args.port = 45685 if args.demo else PORT
+        args.port = 45685 if args.demo else 45687 if args.workspace else PORT
     if not 1 <= args.port <= 65535:
         opt.error("端口应为 1–65535")
     if args.data_dir is None:
@@ -711,22 +810,28 @@ def main():
         os.umask(0o077)
     args.data_dir = args.data_dir.expanduser().resolve()
     args.data_dir.mkdir(exist_ok=True, parents=True, mode=0o700)
-    source = args.source.expanduser().resolve()
-    try:
-        identity = hashlib.sha256(
-            packed(
-                [str(args.data_dir), document_id(source, load_document(source))]
-            ).encode()
-        ).hexdigest()
-    except ReaderError as exc:
-        raise SystemExit(str(exc))
+    if args.workspace:
+        from workspace import Workspace
+
+        paths = [path.expanduser().absolute() for path in args.files]
+        binding = ["workspace", *[str(path) for path in paths]]
+    else:
+        source = args.source.expanduser().resolve()
+        try:
+            binding = document_id(source, load_document(source))
+        except ReaderError as exc:
+            raise SystemExit(str(exc))
+    identity = hashlib.sha256(
+        packed([str(args.data_dir), binding]).encode()
+    ).hexdigest()
+    build = workspace_build() if args.workspace else None
     url = "http://127.0.0.1:%d/" % args.port
     keyfile = args.data_dir / ("start-%s.key" % args.port)
 
     def launch():
         entry = secrets.token_urlsafe(32)
         atomic_write(keyfile, entry.encode())
-        print("在浏览器中打开", url, flush=True)
+        print("本机服务端口", args.port, flush=True)
         link = url + "start/" + entry
         if args.no_open or not open_browser(link):
             print("一次性入口（3 分钟有效，请勿转发）", link, flush=True)
@@ -737,7 +842,13 @@ def main():
         try:
             local = http.client.HTTPConnection("127.0.0.1", args.port, timeout=2)
             local.request("GET", "/identity")
-            if json.loads(local.getresponse().read(256)).get("id") == identity:
+            info = json.loads(local.getresponse().read(256))
+            if info.get("id") == identity:
+                if args.workspace and info.get("build") != build:
+                    raise SystemExit(
+                        f"文件工作台已更新，端口 {args.port} 仍在运行旧版本。"
+                        "请先保存草稿并处理待确认的修改，在原终端按 Ctrl+C 停止旧服务，然后重新启动。"
+                    )
                 launch()
                 return
         except Exception:
@@ -748,9 +859,16 @@ def main():
         httpd.auth = secrets.token_urlsafe(32).encode()
         httpd.entry_lock = threading.Lock()
         httpd.identity = identity
-        httpd.reader = Reader(source, args.data_dir)
-        print("WeiW Reader ·", source.name)
-        print("本机讲稿副本与历史目录", httpd.reader.output.parent)
+        httpd.build = build
+        if args.workspace:
+            httpd.reader = Workspace(paths, args.data_dir)
+            print("WeiW Reader · 文件工作台")
+            print("接受修订后自动写回。PDF 另存为重排副本。")
+            print("本机版本与恢复副本目录", args.data_dir / "files")
+        else:
+            httpd.reader = Reader(source, args.data_dir)
+            print("WeiW Reader ·", source.name)
+            print("本机讲稿副本与历史目录", httpd.reader.output.parent)
         print("保留此窗口以使用对话，按 Control + C 停止。")
         httpd.seen = time.monotonic()
         launch()

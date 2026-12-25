@@ -1,8 +1,12 @@
 # WeiW Reader 如何调用本机 Codex
 
+本文的四幅图以讲稿模式为例。多文件工作台的[持续会话、Python、Bash 与交互日志](../DESIGN.md#会话与沙箱)可按文件设置。
+
 浏览器负责选中文字，Python 服务决定哪些改动可以写入。**提问和 AI 修订会调用模型。直接采用回答、撤销和重启都在本机完成。**
 
-[交互架构图](architecture.html) · [一次修订的完整过程](#一次修订的完整过程) · [并发与冲突](#并发与冲突) · [偏好如何自动形成](#偏好如何自动形成) · [回到演示](../README.md)
+[交互架构图](architecture.html) · [Canvas 接口](canvas.md) · [一次修订的完整过程](#一次修订的完整过程) · [并发与冲突](#并发与冲突) · [偏好如何自动形成](#偏好如何自动形成) · [回到演示](../README.md)
+
+本文及交互图描述讲稿模式。普通文件走[多文件工作台的调用流程](canvas.md)，使用端口 `45687`。两者共用本机 Codex 调用、偏好和部分提示词，分别管理上下文、历史与写回。
 
 下载仓库后，双击本目录的 `architecture.html` 即可离线切换四种操作。也可以用左右方向键切换。GitHub 里可以展开下方的静态图。图中使用[五页示例](../examples/README.md)的端口 `45685`，根目录启动器默认使用 `45683`。
 
@@ -35,12 +39,13 @@
 
 ### 1. 浏览器提交选区和指令
 
-点击「修订」后，[chat.js](../frontend/chat.js) 补上 `Revise: ` 前缀，向 `POST /action` 提交请求。以下用简短的示例任务编号展示请求体，坐标对应[演示讲稿](../examples/model-disagreement.json)的实际文字。
+[讲稿 Canvas](../frontend/slide_canvas.js) 从左侧视图取得文字、位置和可写范围，通过兼容层把选区转换成当前服务使用的 `page` 和 `parts`。点击「修订」后，[chat.js](../frontend/chat.js) 补上 `Revise: ` 前缀，向 `POST /action` 提交请求。以下用简短的示例任务编号展示请求体，坐标对应[演示讲稿](../examples/model-disagreement.json)的实际文字。
 
 ```json
 {
   "action": "send",
   "job": "demo-revision-01",
+  "documentId": "demo-document-A",
   "base": 1,
   "page": 3,
   "parts": [{"id": "p03b03", "start": 0, "end": 36}],
@@ -48,7 +53,7 @@
 }
 ```
 
-`base` 是用户选中文字时的正文版本。前端把浏览器的 UTF-16 偏移换成 Unicode 码点，起点包含、终点排除。后端根据这组坐标从对应版本取出原文，校验范围并保留选区。前端收到任务状态后可以继续提交其他问题。
+`documentId` 由本机服务提供，防止其他文档的任务或回包串入。`base` 是用户选中文字时的正文版本。前端把浏览器的 UTF-16 偏移换成 Unicode 码点，起点包含、终点排除。后端根据这组坐标从对应版本取出原文，校验范围并保留选区。前端收到任务状态后可以继续提交其他问题。
 
 ### 2. Python 构造上下文
 
@@ -75,7 +80,7 @@ Windows 版从 `PATH` 中的绝对路径和 `%APPDATA%\npm` 查找 `codex.exe` �
 ```sh
 codex --disable memories exec \
   --no-subagents --skip-git-repo-check \
-  --ephemeral --sandbox read-only \
+  --ephemeral --json --ignore-user-config \
   --output-schema reply.json -o last.json -
 ```
 
@@ -107,7 +112,7 @@ codex --disable memories exec \
 
 **并发由 Python 线程池提供。** 同时最多运行四个模型任务，其他请求排队。模型运行时不占用正文提交锁。浏览器通过 `GET /updates?since=…` 轮询。刷新页面能找回同一服务进程中的任务，强制终止进程会丢失未完成的任务。
 
-每轮独立调用，输入固定在提交时。A、B 不会把彼此尚未完成的输出当成已确定的上下文。代价是重复传入部分历史和进程启动时间。`--ephemeral` 用于临时执行，工作台也不续接旧 CLI 会话。`--disable memories` 关闭本次调用的 Codex 原生记忆。两者都无法单独提供操作系统级隔离，也不决定模型服务方的数据保留策略。
+讲稿模式每轮独立调用，输入固定在提交时。A、B 不会把彼此尚未完成的输出当成已确定的上下文。代价是重复传入部分历史和进程启动时间。`--ephemeral` 用于临时执行，讲稿模式不续接旧 CLI 会话。`--disable memories` 关闭本次调用的 Codex 原生记忆。两者都无法单独提供操作系统级隔离，也不决定模型服务方的数据保留策略。
 
 ## 实际发送了什么
 
@@ -166,11 +171,11 @@ If the request requires broader scope, return no edits and explain the limitatio
 
 ## 工具、计算与原生记忆的取舍
 
-客户端从独立临时目录启动 `codex exec`，通过标准输入传递文本，指定只读沙箱、结构化输出和 150 秒超时。启动参数显式关闭 shell、统一执行、应用、插件、钩子、原生记忆、电脑和浏览器操作、搜索及子代理，并禁用 `node_repl` MCP 配置。参数和失败处理以 [实际调用代码](../codex_client.py) 为准。不会把模型返回的代码交给 Python 的 `exec` 或 shell。
+[客户端](../codex_client.py)从独立临时目录启动 `codex exec`，通过标准输入传递提示词，指定受限读取目录、结构化输出和 150 秒超时。关闭原生 shell、应用、插件、钩子、跨项目记忆及 MCP，白名单导入模型、推理强度和凭据存储配置。全局 `AGENTS.md` 仍可能进入 CLI 上下文。需要分离时请指定独立的 `CODEX_HOME`。
 
-复用本机配置可以沿用登录和模型选择，也意味着自定义 MCP 服务或其他配置可能存在。当前没有逐一验证或屏蔽所有自定义扩展，不能把文本模式视为完全隔离的计算环境。请先核对本机配置，再处理敏感资料。
+多文件工作台可按文件开启持续会话。同一文件按顺序接续已保存的 ID，其他文件仍可并行。会话保留以往对话和引用，适合连续讨论。独立会话适合相互无关的问题。两种模式都能使用独立的偏好规则。
 
-真正需要核验数字时，建议用户明确选择计算模式，提供待核对的输入和公式。单独的受限环境执行代码，列出可复算的输入、过程、结果、误差和失败信息。正文仍需独立提交。需要长期资料积累时，可按项目单独选择研究模式，明确哪些文件可以读、哪些结论可以记住、如何删除记忆。这些能力仍在 [TODO](../TODO.md) 中。
+Python 与 Bash 分开授权。模型返回程序请求，工作台的[工具循环](../agent_runtime.py)通过[隔离运行器](../sandbox_runner.py)执行。程序可以处理临时文件和当前正文快照。计算结果通过「日志」查看，程序提出的正文差异仍需专门确认。独立的计算验证报告和项目级记忆列在 [TODO](../TODO.md)。
 
 ### 偏好删除与迟到的回答
 
@@ -189,7 +194,8 @@ Windows 双击 [start-reader.cmd](../start-reader.cmd)，启动器依次尝试 `
 | [reader.py](../reader.py) | 启动 HTTP 服务、校验来源、处理任务、保留选区、控制提交 |
 | [file_lock.py](../file_lock.py) | 文档、偏好和模板的跨进程互斥。Windows 使用 `msvcrt.locking`，macOS 使用 `fcntl.flock` |
 | [document.py](../document.py) | 只读取结构化文本，转义后注入自带页面，原子更新离线副本 |
-| [frontend/reader.html](../frontend/reader.html)、[chat.js](../frontend/chat.js) | 阅读和导出、浏览器选区转换、异步任务、引用和历史 |
+| [frontend/reader.html](../frontend/reader.html)、[slide_canvas.js](../frontend/slide_canvas.js) | 渲染讲稿、选区与坐标转换、可见内容和全文读取、跳转与导出 |
+| [frontend/chat.js](../frontend/chat.js) | 对话、引用回答、异步任务和版本历史 |
 | [frontend/preferences.js](../frontend/preferences.js)、[preferences.py](../preferences.py) | 偏好管理、提取与去重、优先级、候选项和文件锁 |
 | [frontend/prompts.html](../frontend/prompts.html)、[templates.py](../templates.py) | 模板编辑、个人覆盖、恢复默认值与提交时的模板快照 |
 | [codex_client.py](../codex_client.py) | 提示词组装、输出模式、临时进程、超时、返回值与可写段落校验 |

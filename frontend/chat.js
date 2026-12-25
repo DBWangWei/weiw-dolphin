@@ -1,13 +1,12 @@
 (() => {
   'use strict';
-  const { info, elements, updateText } = window.workshop;
+  const { canvas, bridge } = window.workshop;
   let data = window.workshop.state;
   const token = data.token,
     online = Boolean(token && ['http:', 'https:'].includes(location.protocol));
   const get = (id) => document.getElementById(id),
     doc = document.documentElement,
-    box = get('query'),
-    reader = get('readerContent');
+    box = get('query');
   const mobile = matchMedia('(max-width:850px)');
   const btn = (txt, cls, run) => {
     const b = node('button', cls, txt);
@@ -23,8 +22,6 @@
   }
   const pressed = (key, value) => get(key).setAttribute('aria-pressed', String(value));
   const mode = () => box.value.trimStart().startsWith('Revise:');
-  const ptitle = (id) => (info[id] ? '第 ' + info[id].page + ' 页 · ' + info[id].label : '');
-  const nowPage = () => Number(get('pageMenu').value) + 1;
   const fmt = (stamp) =>
     new Date(stamp).toLocaleString('zh-CN', {
       month: '2-digit',
@@ -66,29 +63,8 @@
     deferred = null;
   // The API uses Unicode code points. DOM Range offsets use UTF-16 code units.
   const len = (s) => Array.from(s).length;
-  const excerpt = (s, p) => Array.from(s).slice(p.start, p.end).join('');
-  const hits = (a, b) => a.id === b.id && a.start < b.end && a.end > b.start;
-  // Rebase an unsent quote through non-overlapping edits and verify the text again.
-  function mapped(q) {
-    if (!q) return [];
-    if (q.answerRef) return data.chat[q.answerRef.index]?.target ?? null;
-    const parts = q.parts.map((p) => ({ ...p }));
-    for (const v of (data.history || []).slice(q.base + 1)) {
-      for (const p of parts) {
-        let delta = 0;
-        for (const e of v.request.patches || []) {
-          if (p.id !== e.id) continue;
-          if (hits(p, e)) return null;
-          if (e.end <= p.start) delta += len(e.text) - (e.end - e.start);
-        }
-        p.start += delta;
-        p.end += delta;
-      }
-    }
-    return parts.map((p) => excerpt(data.blocks[p.id] ?? info[p.id].text, p)).join('\n') === q.text
-      ? parts
-      : null;
-  }
+  const mapped = (q) =>
+    q?.answerRef ? data.chat[q.answerRef.index]?.target ?? null : bridge.resolve(q);
   function allJobs() {
     const seen = new Set([...(data.chat || []), ...(data.jobs || [])].map((j) => j.request.job));
     const jobs = [...(data.jobs || [])];
@@ -100,18 +76,12 @@
     activeJobs()
       .filter((j) => j.kind === 'revision')
       .flatMap((j) => j.locked ?? mapped(j.source) ?? []);
-  function targetProblem(target, page, locked) {
-    if (!target) return '原文已改动，请重新选取原文。';
-    if (!target.length) return '提问时未引用正文，无法替换原文。';
-    if (target.some((a) => locked.some((b) => hits(a, b)))) return '选区与进行中的修订重叠，暂时只能提问。';
-    if (target.some((p) => info[p.id].page !== page)) return '跨页选区只能提问。请在同一页内修订。';
-    return '';
-  }
+  const { targetProblem } = bridge;
   function controls() {
     const rev = mode(),
       msg = box.value.trim(),
       fromReply = !!quote?.answerRef;
-    const problem = quote ? targetProblem(mapped(quote), quote.page, locks()) : '请先选中需要修订的原文。';
+    const problem = quote ? targetProblem(mapped(quote), locks()) : '请先选中需要修订的原文。';
     const blocked = !!(quote && problem);
     get('submitChat').disabled = !online || !msg || (rev && (!msg.slice(7).trim() || !!problem));
     get('revMode').disabled = blocked;
@@ -140,27 +110,9 @@
     get('working').hidden = !count;
     if (count) get('working').textContent = count + ' 项处理中 · 可继续提问或修订其他选段';
   }
-  function makeRange(el, p) {
-    if (!el) return null;
-    const r = document.createRange(),
-      walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    let i = 0;
-    while (walk.nextNode()) {
-      const n = walk.currentNode,
-        chars = Array.from(n.data),
-        end = i + chars.length;
-      if (i <= p.start && p.start < end) r.setStart(n, chars.slice(0, p.start - i).join('').length);
-      if (i < p.end && p.end <= end) {
-        r.setEnd(n, chars.slice(0, p.end - i).join('').length);
-        return r;
-      }
-      i = end;
-    }
-    return null;
-  }
   function paint() {
     if (!window.CSS?.highlights || !window.Highlight) return;
-    const ranges = (parts) => parts.map((p) => makeRange(elements.get(p.id), p)).filter(Boolean);
+    const ranges = bridge.highlightRanges;
     function set(name, arr) {
       if (arr.length) CSS.highlights.set(name, new Highlight(...arr));
       else CSS.highlights.delete(name);
@@ -170,7 +122,7 @@
     if (quote?.answerRef) {
       const a = quote.answerRef,
         reply = get('messages').querySelector('.reply[data-index="' + a.index + '"]');
-      const range = makeRange(reply, a);
+      const range = textRange(reply, a);
       if (range) target.push(range);
     }
     set('quoted-passage', target);
@@ -182,8 +134,8 @@
     if (q) {
       const ans = q.answerRef && data.chat[q.answerRef.index];
       get('locate').textContent = ans
-        ? '第 ' + q.page + ' 页 · Codex 回答'
-        : ptitle(q.parts[0].id) + (q.parts.length > 1 ? ' · ' + q.parts.length + ' 段' : '');
+        ? bridge.requestLabel(ans.request) + ' · Codex 回答'
+        : bridge.selectionLabel(q);
       get('quoteText').textContent = q.text;
       get('quoteText').scrollTop = 0;
       const original = get('originalQuote');
@@ -198,15 +150,10 @@
     displayQuote(null);
     getSelection()?.removeAllRanges();
   }
-  function offsets(el, r) {
-    const pref = document.createRange();
-    pref.selectNodeContents(el);
-    pref.setEnd(r.startContainer, r.startOffset);
-    const start = len(pref.toString());
-    return { start, end: start + len(r.toString()) };
-  }
-  function selection() {
-    if (!online || drag !== null || answerDialog.open || get('prefsDialog').open) return;
+  const ignoreSelection = () =>
+    !online || drag !== null || answerDialog.open || get('prefsDialog').open;
+  function answerSelection() {
+    if (ignoreSelection()) return;
     const s = getSelection();
     if (!s?.rangeCount || s.isCollapsed) {
       get('quickQuote').hidden = true;
@@ -218,15 +165,8 @@
     if (reply && reply.contains(r.endContainer)) {
       const text = r.toString();
       if (!text.trim()) return;
-      const index = Number(reply.dataset.index),
-        item = data.chat[index];
-      displayQuote({
-        text,
-        answerRef: { index, ...offsets(reply, r) },
-        parts: [],
-        page: item.request.page,
-        base: data.version,
-      });
+      const index = Number(reply.dataset.index);
+      displayQuote({ text, answerRef: { index, ...textOffsets(reply, r) } });
       const pane = get('conversation'),
         bounds = pane.getBoundingClientRect(),
         rect = r.getBoundingClientRect();
@@ -235,77 +175,58 @@
       notify('');
       return;
     }
-    if (!reader.contains(r.startContainer) || !reader.contains(r.endContainer)) {
-      if (!get('copilot').contains(r.startContainer) && !get('copilot').contains(r.endContainer))
-        displayQuote(null);
-      else if (reply || parent(r.endContainer)?.closest('.reply[data-index]')) {
-        displayQuote(null);
-        notify('请在同一条回答内选择文字。');
-      }
-      return;
-    }
-    const parts = [],
-      values = [];
-    for (const [id, el] of elements) {
-      if (!r.intersectsNode(el) || !el.getClientRects().length) continue;
-      const sub = document.createRange();
-      sub.selectNodeContents(el);
-      if (el.contains(r.startContainer)) sub.setStart(r.startContainer, r.startOffset);
-      if (el.contains(r.endContainer)) sub.setEnd(r.endContainer, r.endOffset);
-      const value = sub.toString();
-      if (!value.trim()) continue;
-      parts.push({ id, ...offsets(el, sub) });
-      values.push(value);
-    }
-    if (!parts.length) {
+    if (bridge.contains(r.startContainer) && bridge.contains(r.endContainer)) return;
+    if (!get('copilot').contains(r.startContainer) && !get('copilot').contains(r.endContainer))
       displayQuote(null);
-      if (active()) notify('请选中可修订的标题或正文。');
+    else if (reply || parent(r.endContainer)?.closest('.reply[data-index]')) {
+      displayQuote(null);
+      notify('请在同一条回答内选择文字。');
+    }
+  }
+  function canvasSelection() {
+    if (ignoreSelection()) return;
+    const selected = canvas.getSelection();
+    if (!selected) {
+      displayQuote(null);
+      if (active()) notify('请选中可引用的标题或正文。');
       return;
     }
-    displayQuote({ parts, text: values.join('\n'), page: info[parts[0].id].page, base: data.version });
+    displayQuote(selected);
     if (active()) {
       if (history) tab(false);
       notify('');
     } else {
-      const rect = r.getBoundingClientRect(),
-        button = get('quickQuote');
+      const rect = bridge.quoteRect?.();
+      if (!rect) return;
+      const button = get('quickQuote');
       button.hidden = false;
       button.style.top = Math.max(6, Math.min(innerHeight - 54, rect.bottom + 10)) + 'px';
       button.style.left = Math.max(8, Math.min(innerWidth - 140, rect.left)) + 'px';
     }
   }
-  document.addEventListener('selectionchange', selection);
+  document.addEventListener('selectionchange', answerSelection);
+  canvas.onSelectionChange(canvasSelection);
   // Avoid shrinking the chat viewport or replacing nodes during a mouse drag.
   document.addEventListener(
     'pointerdown',
     (e) => {
-      if (e.button === 0 && e.target.closest('#readerContent,#messages .reply')) drag = e.pointerId;
+      if (e.button === 0 && (bridge.contains(e.target) || e.target.closest('#messages .reply'))) drag = e.pointerId;
     },
     true,
   );
   function release(e) {
     if (drag === null || (e.pointerId != null && drag !== e.pointerId)) return;
     drag = null;
-    if (e.type === 'pointerup') selection();
+    if (e.type === 'pointerup') {
+      if (bridge.hasSelection()) canvasSelection();
+      else answerSelection();
+    }
     const next = deferred;
     deferred = null;
     if (next) accept(next);
   }
   for (const name of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(name, release);
 
-  function focus(id, flash = true) {
-    const el = elements.get(id);
-    if (!el) return;
-    const tech = el.closest('details');
-    if (tech) tech.open = true;
-    const target = el.textContent ? el : el.parentElement;
-    target.scrollIntoView({ block: 'center', behavior: 'instant' });
-    if (flash) {
-      target.classList.remove('justChanged');
-      void target.offsetWidth;
-      target.classList.add('justChanged');
-    }
-  }
   function diff(before, after) {
     const a = Array.from(before),
       b = Array.from(after);
@@ -333,10 +254,11 @@
     d.open = open;
     d.append(node('summary', '', '查看改动 · ' + v.changes.length + ' 处'));
     for (const c of v.changes) {
+      const location = bridge.changeLocation(c);
       d.append(
-        btn(ptitle(c.id) + ' ↗', 'loc', () => {
+        btn(location.label + ' ↗', 'loc', () => {
           if (mobile.matches) setDock(false);
-          focus(c.id);
+          canvas.reveal(location, { flash: true });
         }),
         diff(c.before, c.after),
       );
@@ -352,9 +274,6 @@
     return {
       answerRef: { index, start: 0, end: len(item.answer) },
       text: item.answer,
-      parts: [],
-      page: item.request.page,
-      base: data.version,
     };
   }
   function answerActions(index) {
@@ -382,7 +301,7 @@
       const index = Number(button.dataset.index),
         item = data.chat[index];
       const note = get('answerReason' + index),
-        problem = targetProblem(item.target, item.request.page, pending);
+        problem = targetProblem(item.target, pending);
       const applied = !item.target && last?.request.direct && last.request.answerRef?.index === index;
       const status = applied ? '已替换原文 · v' + last.version : problem;
       button.disabled = !!problem;
@@ -394,10 +313,9 @@
   }
   function openAnswer(index) {
     const item = data.chat[index];
-    if (!online || answerDialog.open || targetProblem(item.target, item.request.page, locks())) return;
+    if (!online || answerDialog.open || targetProblem(item.target, locks())) return;
     editingAnswer = { index, saving: false, error: '' };
-    get('answerPage').textContent =
-      ptitle(item.target[0].id) + (item.target.length > 1 ? ' · ' + item.target.length + ' 段' : '');
+    get('answerPage').textContent = bridge.label(item.target);
     get('answerOriginal').textContent = item.sourceText;
     answerDraft.value = item.answer;
     editingAnswer.initial = answerDraft.value;
@@ -414,7 +332,7 @@
       value = answerDraft.value;
     const size = len(value);
     const issue =
-      targetProblem(item.target, item.request.page, locks()) ||
+      targetProblem(item.target, locks()) ||
       (!value.trim()
         ? '请输入替换内容。'
         : size > 18000
@@ -510,9 +428,7 @@
       node(
         'div',
         'who',
-        '第 ' +
-          r.page +
-          ' 页 · ' +
+        bridge.requestLabel(r) + ' · ' +
           (r.direct
             ? '替换原文'
             : r.answerRef
@@ -533,14 +449,9 @@
         pair.append(
           btn('取回指令', 'restore', () => {
             if (box.value.trim() && !confirm('用这条指令替换当前草稿？')) return;
-            const src = r.origin;
-            const old =
-              item.source ||
-              (r.answerRef
-                ? { answerRef: r.answerRef, parts: [], text: r.answerQuote, page: r.page, base: data.version }
-                : src?.parts?.length
-                  ? { parts: src.parts, text: src.quote, base: src.version, page: r.page }
-                  : null);
+            const old = item.source || (r.answerRef
+              ? { answerRef: r.answerRef, text: r.answerQuote }
+              : bridge.restore(r));
             displayQuote(old);
             write(r.message);
           }),
@@ -660,7 +571,8 @@
               run({ action: 'restore', target: v.version });
           }),
         );
-      card.append(top, node('div', 'quiet', fmt(v.time) + (r.page ? '　·　第 ' + r.page + ' 页' : '')));
+      const label = bridge.requestLabel(r);
+      card.append(top, node('div', 'quiet', fmt(v.time) + (label ? '　·　' + label : '')));
       if (r.quote) card.append(node('blockquote', '', r.quote));
       if (r.message) card.append(node('p', '', r.message));
       if (v.changes.length) card.append(changes(v, current));
@@ -675,13 +587,13 @@
     syncPrefs();
   }
   function accept(next) {
-    if (!next.blocks || next.serial <= data.serial) return;
+    if (next.documentId !== canvas.ref.documentId || next.serial <= data.serial) return;
     if (drag !== null) {
       if (!deferred || deferred.serial < next.serial) deferred = next;
       return;
     }
     const changed = next.version !== data.version;
-    if (changed) updateText(next.blocks);
+    if (!bridge.accept(next)) return;
     data = next;
     window.workshop.state = next;
     for (const item of [...data.chat, ...data.jobs]) outgoing.delete(item.request.job);
@@ -726,7 +638,7 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Reader': token },
       cache: 'no-store',
-      body: JSON.stringify({ base: data.version, ...body }),
+      body: JSON.stringify({ base: data.version, ...body, documentId: canvas.ref.documentId }),
     });
     const next = await res.json();
     if (!res.ok) throw Error(next.error || '操作未完成。');
@@ -758,15 +670,12 @@
     const source = quote,
       kind = direct || mode() ? 'revision' : 'question';
     const job = crypto.randomUUID(),
-      message = direct ? '用回答选段替换原文' : box.value.trim(),
-      page = source?.page || nowPage();
+      message = direct ? '用回答选段替换原文' : box.value.trim();
     const body = {
       action: direct ? 'replace' : 'send',
       job,
       message,
-      page,
-      base: source?.base ?? data.version,
-      parts: source?.parts || [],
+      ...bridge.fields(source),
     };
     if (source?.answerRef) {
       body.answerRef = source.answerRef;
@@ -801,10 +710,10 @@
   get('dropQuote').onclick = clear;
   get('locate').onclick = () => {
     if (!quote) return;
-    const id = mapped(quote)?.[0]?.id;
-    if (id) {
+    const location = bridge.targetLocation(mapped(quote));
+    if (location) {
       if (mobile.matches) setDock(false);
-      focus(id, false);
+      canvas.reveal(location);
     } else if (quote.answerRef)
       get('messages')
         .querySelector('.reply[data-index="' + quote.answerRef.index + '"]')
@@ -830,13 +739,13 @@
   get('docRedo').onclick = () => run({ action: 'redo' });
   get('chatTab').onclick = () => tab(false);
   get('historyTab').onclick = () => tab(true);
-  get('exportDoc').onclick = () => get('annotationSave').click();
+  get('exportDoc').onclick = bridge.exportDocument;
   get('exportLog').onclick = () => {
     const { version, history, chat } = data;
     const payload = {
       document: document.title,
       version,
-      original: Object.fromEntries(Object.entries(info).map(([k, v]) => [k, v.text])),
+      original: bridge.original(),
       history,
       chat,
     };

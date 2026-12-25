@@ -1,0 +1,27 @@
+<div id="canvasTools" hidden>
+  <div class="tool-strip" role="group" aria-label="批注与演示">
+    <div id="colors" role="group" aria-label="批注颜色"></div>
+    <button id="highlightText" data-mark="highlight" title="高亮选区">高亮</button>
+    <button id="underlineText" data-mark="underline" title="为选区添加下划线">下划线</button>
+    <button id="strikeText" data-mark="strike" title="为选区添加删除线，不删除正文">删除线</button>
+    <button id="noteText" title="给选区添加文字批注">＋批注</button>
+    <button id="annotationList" title="查看、定位和编辑批注">批注簿 <b></b></button>
+    <span class="separator"></span>
+    <button id="hideText" title="仅在阅读视图遮住选区，仍能复制和发送原文">隐藏</button>
+    <button id="revealNext" title="按隐藏顺序显示一处">揭示下一处 <b></b></button>
+    <button id="revealHidden">全部显示</button>
+    <button id="editText" title="替换、插入、删除或移动选区">编辑选区</button>
+    <button id="findText" title="查找和替换原始正文" aria-expanded="false" aria-controls="searchBar">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg>查找
+    </button>
+  </div>
+  <div id="searchBar" class="tool-strip" hidden>
+    <input id="searchInput" placeholder="查找源码或正文" aria-label="查找原始正文">
+    <output id="searchCount"></output>
+    <button id="searchPrev" aria-label="上一处">↑</button><button id="searchNext" aria-label="下一处">↓</button>
+    <button id="markMatches" title="用工具栏选中的颜色高亮所有精确匹配，包含源码">全部高亮</button>
+    <button id="replaceMatches">全部替换…</button>
+    <button id="searchClose" aria-label="关闭查找">×</button>
+  </div>
+  <div id="markWarning" role="alert" hidden></div>
+</div>

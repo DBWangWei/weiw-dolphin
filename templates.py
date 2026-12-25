@@ -19,9 +19,11 @@ DEFAULTS = ROOT / "prompts"
 
 
 class Templates:
-    def __init__(self, directory):
+    def __init__(self, directory, *, workspace=False):
         if directory.resolve() == DEFAULTS.resolve():
             raise ReaderError("数据目录不能是仓库根目录。请指定单独的 --data-dir。")
+        self.workspace = workspace
+        self.modes = dict(MODES, action="画布动作建议") if workspace else MODES
         self.directory = directory
         directory.mkdir(parents=True, exist_ok=True)
 
@@ -30,10 +32,18 @@ class Templates:
         with (self.directory / ".lock").open("a+b") as f, exclusive_lock(f):
             yield
 
-    def _entry(self, name):
-        if name not in MODES:
+    def _filename(self, name):
+        if name not in self.modes:
             raise ReaderError("未知的提示词模式。")
-        filename = name + ".md"
+        prefix = (
+            "workspace_"
+            if self.workspace and name in ("common", "revision", "action")
+            else ""
+        )
+        return prefix + name + ".md"
+
+    def _entry(self, name):
+        filename = self._filename(name)
         override = self.directory / filename
         try:
             default = (DEFAULTS / filename).read_text(encoding="utf-8")
@@ -45,7 +55,7 @@ class Templates:
         rev = hashlib.sha256(packed([default, custom, text]).encode()).hexdigest()
         return dict(
             name=name,
-            label=MODES[name],
+            label=self.modes[name],
             text=text,
             default=default,
             custom=custom,
@@ -54,7 +64,7 @@ class Templates:
 
     def entries(self):
         with self._locked():
-            return [self._entry(n) for n in MODES]
+            return [self._entry(n) for n in self.modes]
 
     def edit(self, req):
         name = req.get("name")
@@ -62,7 +72,7 @@ class Templates:
             current = self._entry(name)
             if req.get("rev") != current["rev"]:
                 raise ReaderError("该模板已在别处更改，请复制草稿后刷新。")
-            path = self.directory / (name + ".md")
+            path = self.directory / self._filename(name)
             if req.get("reset") is True:
                 path.unlink(missing_ok=True)
             else:

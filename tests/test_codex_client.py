@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,7 +41,11 @@ class Launcher(unittest.TestCase):
             self.assertNotIn(prompt, cli)
             self.assertIn("--ephemeral", cli)
             self.assertIn("memories", cli)
-            self.assertEqual(cli[cli.index("--sandbox") + 1], "read-only")
+            self.assertIn('default_permissions="weiw"', cli)
+            self.assertIn(
+                'permissions.weiw.filesystem={":workspace_roots"="read"}', cli
+            )
+            self.assertIn("permissions.weiw.network.enabled=false", cli)
             self.assertEqual(cli[-1], "-")
             schema = json.loads((Path(tmp) / "reply.json").read_text(encoding="utf-8"))
             self.assertEqual(set(schema["properties"]), fields)
@@ -55,6 +60,190 @@ class Launcher(unittest.TestCase):
                 self.assertEqual(
                     codex_client.run_codex("test-input", rev, learn), {"answer": "ok"}
                 )
+
+    def test_profile_ignores_host_automation(self):
+        with tempfile.TemporaryDirectory() as home:
+            env = {"CODEX_HOME": home}
+            profile = Path(home) / "config.toml"
+            profile.write_text(
+                'model="gpt-example"\nmodel_reasoning_effort="high"\n'
+                'cli_auth_credentials_store="file"\nnotify=["unsafe"]\n'
+                '[mcp_servers.example]\ncommand="unsafe"\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                codex_client._profile(env),
+                [
+                    'model="gpt-example"',
+                    'model_reasoning_effort="high"',
+                    'cli_auth_credentials_store="file"',
+                ],
+            )
+            profile.write_text('model_provider="private"', encoding="utf-8")
+            with self.assertRaisesRegex(ReaderError, "OpenAI"):
+                codex_client._profile(env)
+
+    @patch("codex_client._environment", return_value={})
+    @patch("codex_client._command", return_value=["codex"])
+    def test_saved_session_resumes_explicit_id_with_current_schema(self, *mocks):
+        thread = "12345678-abcd-1234-5678-0123456789ab"
+        session = {"id": None}
+        events = []
+
+        def fake(cli, tmp, env, prompt):
+            self.assertNotIn("--ephemeral", cli)
+            self.assertNotIn("--last", cli)
+            self.assertIn("--ignore-user-config", cli)
+            self.assertIn("--ignore-rules", cli)
+            self.assertIn("mcp_servers={}", cli)
+            self.assertIn("skip_host_skill_discovery", cli)
+            for feature in (
+                "shell_tool",
+                "plugins",
+                "apps",
+                "hooks",
+                "memories",
+                "code_mode_host",
+            ):
+                self.assertEqual(cli[cli.index(feature) - 1], "--disable")
+            schema = json.loads((Path(tmp) / "reply.json").read_text(encoding="utf-8"))
+            reply = dict(answer="ok")
+            if prompt == "first":
+                self.assertNotIn("resume", cli)
+                self.assertIn("--no-subagents", cli)
+                self.assertNotIn("tool", schema["properties"])
+            else:
+                self.assertLess(cli.index("--output-schema"), cli.index("resume"))
+                self.assertEqual(cli[-3:], ["resume", thread, "-"])
+                self.assertIn("tool", schema["required"])
+                spec = schema["properties"]["tool"]
+                self.assertEqual(spec["properties"]["name"]["enum"], ["none", "python"])
+                self.assertEqual(spec["required"], ["name", "code"])
+                reply["tool"] = dict(name="python", code="print(1)")
+            (Path(tmp) / "last.json").write_text(json.dumps(reply), encoding="utf-8")
+            records = [
+                dict(type="thread.started", thread_id=thread),
+                dict(type="turn.started"),
+                dict(
+                    type="item.completed", item=dict(type="reasoning", text="private")
+                ),
+                dict(
+                    type="turn.completed",
+                    usage=dict(
+                        input_tokens=7,
+                        output_tokens=3,
+                        cached_input_tokens="private",
+                        details="private",
+                    ),
+                ),
+            ]
+            (Path(tmp) / "events.jsonl").write_text(
+                "\n".join(map(json.dumps, records)), encoding="utf-8"
+            )
+            return 0, b"private"
+
+        with patch("codex_client._launch", side_effect=fake):
+
+            def event(k, v):
+                events.append((k, v))
+
+            codex_client.run_codex("first", False, session=session, event=event)
+            self.assertEqual(session, dict(id=thread))
+            tool = codex_client.run_codex(
+                "next", False, session=session, tools=("python",), event=event
+            )["tool"]
+            self.assertEqual(tool, dict(name="python", code="print(1)"))
+        self.assertEqual(
+            [k for k, v in events],
+            ["cli.start", "cli.thread", "cli.turn", "cli.usage", "cli.done"] * 2,
+        )
+        self.assertEqual(events[3][1], dict(input_tokens=7, output_tokens=3))
+        self.assertEqual(events[6][1], dict(resumed=True))
+        self.assertNotIn("private", str(events))
+        self.assertNotIn(thread, str(events))
+
+    @patch("codex_client._environment", return_value={})
+    @patch("codex_client._command", return_value=["codex"])
+    def test_invalid_session_and_tool_responses_fail_closed(self, *mocks):
+        thread = "12345678-abcd-1234-5678-0123456789ab"
+
+        def fake(cli, tmp, env, prompt):
+            (Path(tmp) / "last.json").write_text(
+                '{"answer":"ok","tool":{"name":"bash","code":"echo hello"}}',
+                encoding="utf-8",
+            )
+            if prompt != "missing":
+                (Path(tmp) / "events.jsonl").write_text(
+                    json.dumps(dict(type="thread.started", thread_id=thread)),
+                    encoding="utf-8",
+                )
+            return 0, b""
+
+        with patch("codex_client._launch", side_effect=fake) as launch:
+            with self.assertRaisesRegex(ReaderError, "会话标识"):
+                codex_client.run_codex("", False, session=dict(id="--last"))
+            with self.assertRaisesRegex(ReaderError, "沙箱工具"):
+                codex_client.run_codex("", False, tools=("shell",))
+            launch.assert_not_called()
+            session = {}
+            with self.assertRaisesRegex(ReaderError, "会话标识"):
+                codex_client.run_codex("missing", False, session=session)
+            with self.assertRaisesRegex(ReaderError, "未授权"):
+                codex_client.run_codex("", False, session=session, tools=("python",))
+            self.assertEqual(session, {})
+            with self.assertRaisesRegex(ReaderError, "指定会话"):
+                codex_client.run_codex("", False, session=dict(id="f" + thread[1:]))
+
+    @patch("codex_client._environment", return_value={})
+    @patch("codex_client._command", return_value=["codex"])
+    def test_cli_errors_do_not_disclose_diagnostics(self, *mocks):
+        def fake(cli, tmp, env, prompt):
+            (Path(tmp) / "events.jsonl").write_text(
+                '{"type":"error","message":"private 401"}\n', encoding="utf-8"
+            )
+            return 1, b"private"
+
+        events = []
+        with patch("codex_client._launch", side_effect=fake):
+            with self.assertRaisesRegex(ReaderError, "登录已失效"):
+                codex_client.run_codex(
+                    "", False, event=lambda k, v: events.append((k, v))
+                )
+        self.assertNotIn("private", str(events))
+        self.assertEqual([k for k, v in events], ["cli.start", "cli.error", "cli.done"])
+
+    def test_cli_events_arrive_before_exit_across_partial_writes(self):
+        # Use a real subprocess, with no model or network involved. It refuses
+        # to finish successfully until the caller receives the turn event.
+        script = r"""
+import os, sys, time
+sys.stdin.read()
+sys.stdout.write('{"type":"turn.')
+sys.stdout.flush()
+time.sleep(0.2)
+print('started"}', flush=True)
+deadline = time.monotonic() + 4
+while not os.path.exists('ack'):
+    if time.monotonic() > deadline:
+        sys.exit(1)
+    time.sleep(0.02)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+
+            def emit(kind, payload):
+                self.assertEqual((kind, payload), ("cli.turn", {}))
+                (Path(tmp) / "ack").touch()
+
+            code, _, session = codex_client._trace(
+                [sys.executable, "-c", script, "--json"],
+                tmp,
+                os.environ.copy(),
+                "test",
+                None,
+                emit,
+            )
+            self.assertEqual(code, 0)
+            self.assertIsNone(session)
 
     def test_profile_priority_and_invalid_override(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):

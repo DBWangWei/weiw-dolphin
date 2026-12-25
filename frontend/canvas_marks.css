@@ -1,0 +1,40 @@
+/* Separate layers preserve the positions of overlapping selections and notes. */
+.text-canvas-preview { position:relative; isolation:isolate }
+.canvas-marks, .canvas-mark {
+  position:absolute; pointer-events:none; user-select:none; -webkit-user-select:none;
+}
+.canvas-marks { inset:0; z-index:2 }
+.canvas-mark {
+  --ink-mark:#ab6b06; --fill-mark:#ffdd51;
+  border-radius:2px;
+}
+.canvas-mark[data-color="red"] { --ink-mark:#c01623; --fill-mark:#ff3737 }
+.canvas-mark[data-color="green"] { --ink-mark:#087a54; --fill-mark:#52d99a }
+.canvas-mark[data-color="blue"] { --ink-mark:#176dcc; --fill-mark:#75baff }
+.canvas-mark[data-color="pink"] { --ink-mark:#cb3960; --fill-mark:#ff8da1 }
+.canvas-mark[data-color="purple"] { --ink-mark:#7942bb; --fill-mark:#c7a2ff }
+.canvas-mark[data-color="orange"] { --ink-mark:#ce540a; --fill-mark:#ffac60 }
+.canvas-mark[data-kind="highlight"] { background:var(--fill-mark); opacity:.45 }
+.canvas-mark[data-kind="underline"] { border-bottom:2px solid var(--ink-mark) }
+.canvas-mark[data-kind="strike"] {
+  background:linear-gradient(var(--ink-mark),var(--ink-mark)) center / 100% 2px no-repeat;
+}
+.canvas-mark[data-kind="note"] {
+  border-bottom:2px dotted var(--ink-mark);
+  background:color-mix(in srgb, var(--fill-mark) 24%, transparent);
+}
+.canvas-mark.has-note::before {
+  content:""; position:absolute; left:-3px; top:-3px; width:6px; height:6px;
+  border-radius:50%; background:var(--ink-mark); box-shadow:0 0 0 1px white;
+}
+.canvas-mark[data-kind="focus"] { outline:2px solid #147f73; background:#48c4b226 }
+.canvas-mark[data-kind="hidden"] {
+  background:#556875; box-shadow:0 0 0 1px #556875;
+  forced-color-adjust:none; z-index:1;
+}
+.canvas-mark-tooltip {
+  position:fixed; pointer-events:none; user-select:none; z-index:999;
+  max-width:min(320px,90vw); max-height:min(220px,40vh); overflow:hidden;
+  padding:9px 12px; font-size:14px; line-height:1.55; color:white; background:#183548;
+  border-radius:7px; box-shadow:0 4px 18px #102a4026; white-space:pre-wrap; overflow-wrap:anywhere;
+}

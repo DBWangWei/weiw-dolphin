@@ -1,0 +1,36 @@
+<dialog id="marksDialog">
+  <h2>批注簿</h2>
+  <p id="markPath"></p>
+  <div id="marksList"></div>
+  <div class="actions"><button data-close>关闭</button></div>
+</dialog>
+<dialog id="noteDialog">
+  <h2 id="noteTitle"></h2>
+  <pre id="noteQuote"></pre>
+  <div class="note-style">
+    <select id="noteKind" aria-label="批注类型"></select>
+    <select id="noteColor" aria-label="批注颜色"></select>
+    <small>独立保存，正文不变</small>
+  </div>
+  <textarea id="noteBody" aria-label="文字批注" rows="4" placeholder="输入批注…" maxlength="8000"></textarea>
+  <p class="save-error" role="alert" hidden></p>
+  <div class="actions">
+    <button id="removeNote">删除批注</button>
+    <button data-close>取消</button><button class="primary" id="saveNoteText">保存批注</button>
+  </div>
+</dialog>
+<dialog id="editDialog">
+  <h2 id="editTitle"></h2>
+  <pre id="editQuote"></pre>
+  <select id="editKind" aria-label="编辑动作">
+    <option value="replace">替换选区</option>
+    <option value="insertBefore">在选区前插入</option>
+    <option value="insertAfter">在选区后插入</option>
+    <option value="delete">删除选区</option>
+    <option value="move">移动选区</option>
+  </select>
+  <textarea id="editBody" rows="5" aria-label="编辑内容"></textarea>
+  <p id="editHelp"></p>
+  <p class="save-error" role="alert" hidden></p>
+  <div class="actions"><button data-close>取消</button><button class="primary" id="applyText">应用编辑</button></div>
+</dialog>

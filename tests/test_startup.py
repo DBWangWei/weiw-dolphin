@@ -55,7 +55,10 @@ class Startup(unittest.TestCase):
     def test_reopen_custom_file(self):
         self.reopen(demo=False)
 
-    def reopen(self, demo):
+    def test_reopen_workspace(self):
+        self.reopen(demo=False, workspace=True)
+
+    def reopen(self, demo, workspace=False):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         cwd = Path(tmp.name)
@@ -78,6 +81,9 @@ class Startup(unittest.TestCase):
                     shutil.copy2(path, dest)
         source = cwd / "我的 讲稿.json"
         source.write_bytes((app / "examples" / "demo.json").read_bytes())
+        if workspace:
+            source = cwd / "我的 文档.md"
+            source.write_text("工作台启动测试", encoding="utf-8")
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
@@ -102,6 +108,8 @@ class Startup(unittest.TestCase):
         original = key.read_bytes()
         if os.name == "nt":
             launcher = app / ("examples/start-demo.cmd" if demo else "start-reader.cmd")
+            if workspace:
+                launcher = app / "open-workspace.cmd"
             cmd = subprocess.list2cmdline(
                 [str(launcher), *args] if demo else [str(launcher), *direct]
             )
@@ -112,16 +120,22 @@ class Startup(unittest.TestCase):
                 if demo
                 else [str(app / "启动工作台.command"), *direct]
             )
+            if workspace:
+                command = [str(app / "open-workspace.command"), *direct]
         else:
             command = [sys.executable, str(app / "reader.py"), *direct]
-        reopened = subprocess.run(
-            command,
-            cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=15,
-        )
+
+        def relaunch():
+            return subprocess.run(
+                command,
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=15,
+            )
+
+        reopened = relaunch()
         self.assertEqual(
             reopened.returncode, 0, reopened.stdout.decode("utf-8", "replace")
         )
@@ -130,6 +144,15 @@ class Startup(unittest.TestCase):
         self.assertIn(b"/start/" + entry, reopened.stdout)
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
         self.addCleanup(conn.close)
+        if workspace:
+            conn.request("GET", "/")
+            denied = conn.getresponse()
+            self.assertEqual(denied.status, 403)
+            hint = denied.read().decode()
+            self.assertIn("文件工作台正在运行", hint)
+            self.assertIn("open-workspace.command", hint)
+            self.assertIn("open-workspace.cmd", hint)
+            self.assertNotIn(entry.decode(), hint)
         conn.request("GET", "/start/" + entry.decode())
         reply = conn.getresponse()
         self.assertEqual(reply.status, 303)
@@ -137,5 +160,25 @@ class Startup(unittest.TestCase):
         cookie = reply.headers["Set-Cookie"].split(";")[0]
         conn.request("GET", "/", headers={"Cookie": cookie})
         body = conn.getresponse().read().decode()
-        self.assertIn("两块样品，先测哪一块？" if demo else "从一个选区开始", body)
+        expected = "两块样品，先测哪一块？" if demo else "从一个选区开始"
+        self.assertIn("工作台启动测试" if workspace else expected, body)
         self.assertFalse(key.exists())
+
+        if workspace:
+            # Leave another one-time link outstanding while the software changes.
+            self.assertEqual(relaunch().returncode, 0)
+            outstanding = key.read_bytes()
+            with (app / "frontend/workspace.html").open("a", encoding="utf-8") as f:
+                f.write("\n{{NEW_WIDGET}}\n")
+            stale = relaunch()
+            warning = stale.stdout.decode("utf-8", "replace")
+            self.assertNotEqual(stale.returncode, 0)
+            self.assertRegex(warning, "旧版本|已更新")
+            self.assertIn("Ctrl+C", warning)
+            self.assertEqual(key.read_bytes(), outstanding)
+
+            # An authenticated tab must never mix old Python with new templates.
+            conn.request("GET", "/", headers={"Cookie": cookie})
+            current = conn.getresponse()
+            self.assertEqual(current.status, 200)
+            self.assertEqual(current.read().decode(), body)

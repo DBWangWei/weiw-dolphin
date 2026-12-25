@@ -312,6 +312,16 @@ class Workbench(unittest.TestCase):
         self.assertEqual(self.reader.view()["blocks"]["a"], "ABC 与 ABC")
         self.assertEqual(self.reader.view()["blocks"]["b"], "新段落")
 
+    def test_reject_foreign_canvas_before_dispatch(self):
+        snapshot = self.reader.view()
+        self.assertEqual(snapshot["documentId"], self.reader.doc_id)
+        with self.assertRaisesRegex(ReaderError, "另一份文档"):
+            self.reader.action(dict(send("other-doc"), documentId="foreign"))
+        self.assertEqual(self.reader.view(), snapshot)
+        self.model.assert_not_called()
+        self.reader.action(dict(send("our-doc"), documentId=snapshot["documentId"]))
+        self.assertEqual(self.settle()["blocks"]["a"], "DEF 与 ABC")
+
     def test_locked_source_and_separate_paths(self):
         with self.assertRaises(ReaderError):
             Reader(self.source, self.directory)
